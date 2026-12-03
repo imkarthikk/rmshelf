@@ -311,7 +311,7 @@ fn folder_bytes(all: &[DocInfo]) -> Vec<Value> {
         sums.entry(id).or_insert((name, 0)).1 += d.size;
     }
     let mut out: Vec<_> = sums.into_values().collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|a| std::cmp::Reverse(a.1));
     out.into_iter()
         .map(|(name, bytes)| json!({"name": name, "bytes": bytes}))
         .collect()
