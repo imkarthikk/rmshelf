@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Dropdown } from "react-bootstrap";
-import { toast } from "react-toastify";
-import { Document, Page, pdfjs } from "react-pdf";
+import { Page, pdfjs } from "react-pdf";
 import { LuArrowLeft, LuChevronDown, LuChevronLeft, LuChevronRight, LuDownload } from "react-icons/lu";
 import { FileX } from "lucide-react";
 import apiservice from "../../services/api.service";
 import constants from "../../common/constants";
 import FileTypeIcon from "../../components/FileTypeIcon";
-import { ownsKeys } from "./FileList";
+import { downloadDoc, ownsKeys } from "./FileList";
 import { Button, EmptyState } from "../../components/ui";
 import s from "./Documents.module.scss";
 
@@ -16,21 +15,22 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.m
 
 const PAD = 24; // stage padding, matches .pdf
 const MAX_W = 880; // readable line length on wide screens
+const DPR = Math.min(window.devicePixelRatio || 1, 2); // sharper than 2x costs canvas memory and paint time
+const QUICK = 3; // notebook pages the server renders first, while it builds the whole PDF
 
-export function downloadDoc(node, type = "pdf") {
-  return apiservice
-    .download(node.id, type === "pdf" ? undefined : type)
-    .then((blob) => {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${node.name}.${type}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    })
-    .catch(() => toast.error(`Could not download “${node.name}”.`));
+// Parsed documents by file version (last 4), so going back to a file skips the download and the parse.
+const docs = new Map();
+function loadPdf(url) {
+  let p = docs.get(url);
+  if (p) docs.delete(url);
+  else (p = pdfjs.getDocument(url).promise).catch(() => docs.delete(url));
+  docs.set(url, p);
+  if (docs.size > 4) {
+    const [k, old] = docs.entries().next().value;
+    docs.delete(k);
+    old.then((d) => d.destroy(), () => {});
+  }
+  return p;
 }
 
 export default function FileView({ file, parent, onOpen }) {
@@ -39,6 +39,7 @@ export default function FileView({ file, parent, onOpen }) {
   const [page, setPage] = useState(1);
   const [near, setNear] = useState([1, 2]); // first and last page kept rendered
   const [width, setWidth] = useState(0);
+  const [pdf, setPdf] = useState({}); // { quick, full, failed }
   const stage = useRef(null);
   const slots = useRef([]);
   const pages = ratios.length;
@@ -55,6 +56,38 @@ export default function FileView({ file, parent, onOpen }) {
     setNear([1, 2]);
     stage.current.scrollTop = 0;
   }, [file.id]);
+
+  useEffect(() => {
+    if (epub) return undefined;
+    let gone = false, quick;
+    setPdf({});
+    const url = `${constants.ROOT_URL}/documents/${file.id}?v=${encodeURIComponent(file.lastModified)}`;
+    if (file.type === "notebook" && !docs.has(url)) {
+      quick = pdfjs.getDocument(`${url}&pages=${QUICK}`).promise;
+      quick.then((d) => !gone && setPdf((p) => (p.full ? p : { ...p, quick: d })), () => {});
+    }
+    loadPdf(url).then((d) => !gone && setPdf((p) => ({ ...p, full: d })), () => !gone && setPdf({ failed: true }));
+    return () => {
+      gone = true;
+      quick?.then((d) => d.destroy(), () => {});
+    };
+  }, [file.id, file.lastModified, file.type, epub]);
+
+  // Page 1's shape lays out every page at once; the real shapes follow.
+  const doc = pdf.full || pdf.quick;
+  useEffect(() => {
+    if (!doc) return undefined;
+    let gone = false;
+    const ratio = (p) => { const v = p.getViewport({ scale: 1 }); return v.height / v.width; };
+    doc.getPage(1).then((p1) => {
+      if (gone) return;
+      const r1 = ratio(p1);
+      setRatios((old) => Array.from({ length: doc.numPages }, (_, i) => (i ? old[i] ?? r1 : r1)));
+      return Promise.all(Array.from({ length: doc.numPages - 1 }, (_, i) => doc.getPage(i + 2)))
+        .then((ps) => !gone && setRatios([r1, ...ps.map(ratio)]));
+    }).catch(() => !gone && setPdf({ failed: true }));
+    return () => { gone = true; };
+  }, [doc]);
 
   // One pass per frame: the page under the top third is current; pages within a screen stay rendered.
   useEffect(() => {
@@ -94,11 +127,6 @@ export default function FileView({ file, parent, onOpen }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [page, goTo, parent, onOpen]);
 
-  // Notebook pages can be taller than A4-ish paper, so every page keeps its own shape.
-  const onLoad = (pdf) =>
-    Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)))
-      .then((ps) => setRatios(ps.map((p) => { const v = p.getViewport({ scale: 1 }); return v.height / v.width; })));
-
   return (
     <section className={s.viewer} aria-label={file.name}>
       <header className={s.viewerHead}>
@@ -110,7 +138,7 @@ export default function FileView({ file, parent, onOpen }) {
         <FileTypeIcon type={file.type} size={24} />
         <h1 className={s.viewerTitle} title={file.name}>{file.name}</h1>
 
-        {pages > 1 && (
+        {pages > 1 && pdf.full && (
           <div className={s.pager}>
             <button type="button" className={s.iconBtn} aria-label="Previous page" disabled={page <= 1} onClick={() => goTo(page - 1)}>
               <LuChevronLeft size={18} />
@@ -137,17 +165,12 @@ export default function FileView({ file, parent, onOpen }) {
 
       <div className={s.stage} ref={stage}>
         {epub ? <EpubView key={file.id} file={file} /> : (
-          <Document
-            key={file.id}
-            file={`${constants.ROOT_URL}/documents/${file.id}`}
-            onLoadSuccess={onLoad}
-            loading={<PageSkeleton />}
-            error={<NoPreview file={file} />}
-            className={s.pdf}
-          >
-            {pages === 0 && <PageSkeleton />}
-            {width > 0 && ratios.map((ratio, i) => {
+          <div className={s.pdf}>
+            {pdf.failed ? <NoPreview file={file} /> : (pages === 0 || width <= 0) && <PageSkeleton />}
+            {!pdf.failed && width > 0 && ratios.map((ratio, i) => {
               const n = i + 1;
+              // the quick pages stay on screen after the full PDF arrives, so nothing repaints
+              const src = pdf.quick && n <= pdf.quick.numPages ? pdf.quick : pdf.full;
               return (
                 <div
                   key={n}
@@ -156,13 +179,13 @@ export default function FileView({ file, parent, onOpen }) {
                   style={{ width, height: Math.round(width * ratio), scrollMarginTop: PAD }}
                   aria-label={`Page ${n}`}
                 >
-                  {n >= near[0] && n <= near[1] && (
-                    <Page pageNumber={n} width={width} loading={null} renderAnnotationLayer={false} renderTextLayer={false} />
+                  {src && n >= near[0] && n <= near[1] && (
+                    <Page pdf={src} pageNumber={n} width={width} devicePixelRatio={DPR} loading={null} renderAnnotationLayer={false} renderTextLayer={false} />
                   )}
                 </div>
               );
             })}
-          </Document>
+          </div>
         )}
       </div>
     </section>

@@ -221,6 +221,31 @@ async fn documents_tree_has_the_exact_shape_the_ui_reads() {
 }
 
 #[tokio::test]
+async fn notebook_pages_query_renders_only_the_first_pages_and_skips_the_cache() {
+    use std::io::Write;
+    let u = ui();
+    u.register("a@x", "p").await;
+    let c = u.session("a@x", "p").await;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let o = zip::write::SimpleFileOptions::default();
+    z.start_file("nb3.metadata", o).unwrap();
+    z.write_all(br#"{"visibleName":"N","type":"DocumentType","parent":""}"#)
+        .unwrap();
+    z.start_file("nb3.content", o).unwrap();
+    z.write_all(br#"{"fileType":"notebook","cPages":{"pages":[{"id":"a","idx":{"value":"a"}},{"id":"b","idx":{"value":"b"}},{"id":"c","idx":{"value":"c"}}]}}"#).unwrap();
+    let z = z.finish().unwrap().into_inner();
+    assert_eq!(u.upload(&c, "root", &[("n.rmdoc", &z)]).await.status, 200);
+    let get = |q: &'static str| u.req("GET", q, &c, "");
+    let part = get("/ui/api/documents/nb3?pages=1").await;
+    assert_eq!(part.status, 200);
+    assert!(part.body.contains("/Count 1"), "{}", part.body);
+    assert!(get("/ui/api/documents/nb3").await.body.contains("/Count 3"));
+    // a partial request never answers from the full cached PDF
+    let part = get("/ui/api/documents/nb3?pages=2").await;
+    assert!(part.body.contains("/Count 2"));
+}
+
+#[tokio::test]
 async fn duplicate_upload_is_409_with_doc_id_then_delete_and_retry_works() {
     let u = ui();
     u.register("a@x", "p").await;
@@ -1149,4 +1174,77 @@ async fn stats_adds_tablets_activity_and_folder_bytes_for_admins_only() {
 
     let n = u.req("GET", "/ui/api/stats", &b, "").await.json();
     assert_eq!(keys(&n), base, "non-admins keep the old shape");
+}
+
+/// GET /documents: 304 on a matching ETag, and a new ETag after every kind of commit.
+#[tokio::test]
+async fn documents_etag_304_and_changes_on_every_commit() {
+    let u = ui();
+    u.register("etag@x", "p").await;
+    let c = u.session("etag@x", "p").await;
+    let get = async |tag: &str| {
+        let h = [("cookie", c.as_str()), ("if-none-match", tag)];
+        u.call("GET", "/ui/api/documents", &ip(), &h, "").await
+    };
+    let r = u
+        .upload(&c, "root", &[("Dune.pdf", b"%PDF-1.4 dune")])
+        .await;
+    let id = r.json()[0]["id"].as_str().unwrap().to_string();
+    let first = get("").await;
+    assert_eq!(first.hdr("cache-control"), "private, no-cache");
+    let mut tag = first.hdr("etag").to_string();
+    assert!(tag.starts_with("W/\""), "{tag}");
+    let r = get(&tag).await;
+    assert_eq!((r.status, r.body.as_str()), (304, ""));
+
+    let rename = json!({"documentId": id, "name": "Dune 2", "parentId": ""}).to_string();
+    let trash = json!({"documentId": id, "name": "", "parentId": "trash"}).to_string();
+    for (m, p, b) in [
+        ("PUT", "/ui/api/documents".to_string(), rename),
+        ("PUT", "/ui/api/documents".to_string(), trash),
+        ("DELETE", format!("/ui/api/documents/{id}"), String::new()),
+    ] {
+        assert_eq!(u.req(m, &p, &c, &b).await.status, 200, "{m} {p}");
+        let r = get(&tag).await;
+        assert_eq!(r.status, 200, "{m} {p} must invalidate");
+        assert_ne!(r.hdr("etag"), tag);
+        tag = r.hdr("etag").to_string();
+    }
+}
+
+/// br/gzip on the UI and its JSON API; never on downloads.
+#[tokio::test]
+async fn ui_and_api_compress_downloads_do_not() {
+    let u = ui();
+    u.register("gz@x", "p").await;
+    let c = u.session("gz@x", "p").await;
+    let r = u
+        .upload(
+            &c,
+            "root",
+            &[("Big.pdf", "%PDF-1.4 ".repeat(200).as_bytes())],
+        )
+        .await;
+    let id = r.json()[0]["id"].as_str().unwrap().to_string();
+    let get = async |path: &str, enc: &str| {
+        let h = [("cookie", c.as_str()), ("accept-encoding", enc)];
+        u.call("GET", path, &ip(), &h, "").await
+    };
+    assert_eq!(
+        get("/ui/api/documents", "br, gzip")
+            .await
+            .hdr("content-encoding"),
+        "br"
+    );
+    assert_eq!(
+        get("/ui/api/stats", "gzip").await.hdr("content-encoding"),
+        "gzip"
+    );
+    let d = get(&format!("/ui/api/documents/{id}"), "br, gzip").await;
+    assert_eq!((d.status, d.hdr("content-encoding")), (200, ""));
+    let page = get("/", "br").await;
+    assert_eq!(page.hdr("content-encoding"), "br");
+    assert_eq!(page.hdr("cache-control"), "no-cache");
+    let h = [("if-none-match", page.hdr("etag"))];
+    assert_eq!(u.call("GET", "/", &ip(), &h, "").await.status, 304);
 }

@@ -248,9 +248,18 @@ pub async fn doc_info(st: &St, uid: &str, e: &Entry) -> Option<DocInfo> {
 /// All docs in the current root. Docs with unreadable blobs are skipped (partial device sync).
 /// A doc entry's hash names its content, so its info never goes stale: it is cached in SQLite by
 /// (name, hash) and only new or edited docs are read from storage (16 in flight, one round trip per blob).
+/// A complete result is also kept in memory per user, keyed by root hash (content-addressed, so a
+/// hit is never stale): repeat loads skip the root-index read and the SQLite scan.
 pub async fn docs(st: &St, uid: &str) -> Result<Vec<DocInfo>, Response> {
     use futures::stream::{self, StreamExt};
-    let es = root_entries(st, uid).await?.0;
+    let Some((root, _)) = st.db.root(uid).map_err(e500)? else {
+        return Ok(vec![]);
+    };
+    if let Some(v) = docs_memo(uid, &root) {
+        return Ok(v);
+    }
+    let es = parse(&blobs::read(st, uid, &root).await?).map_err(e500)?;
+    let n = es.len();
     let mut cached = st.db.doc_cache(uid).map_err(e500)?;
     let (hit, miss): (Vec<_>, Vec<_>) = es
         .into_iter()
@@ -273,7 +282,23 @@ pub async fn docs(st: &St, uid: &str) -> Result<Vec<DocInfo>, Response> {
             out.push(d);
         }
     }
+    // a doc with unreadable blobs is skipped: do not pin that partial list
+    if out.len() == n {
+        DOCS.lock().unwrap().insert(uid.into(), (root, out.clone()));
+    }
     Ok(out)
+}
+
+type Memo = std::sync::Mutex<HashMap<String, (String, Vec<DocInfo>)>>;
+static DOCS: std::sync::LazyLock<Memo> = std::sync::LazyLock::new(Default::default);
+
+/// The memoized doc list when it was built from root `hash`.
+pub fn docs_memo(uid: &str, hash: &str) -> Option<Vec<DocInfo>> {
+    DOCS.lock()
+        .unwrap()
+        .get(uid)
+        .filter(|m| m.0 == hash)
+        .map(|m| m.1.clone())
 }
 
 // ---------- device endpoints (PROTOCOL 8, 9) ----------

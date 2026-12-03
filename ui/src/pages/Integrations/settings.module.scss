@@ -209,3 +209,12 @@
   code { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
   @media (max-width: 520px) { grid-column: 1; margin-top: 2px; }
 }
+
+// Loading rows: a real row's box with grey bones, so the data lands without a shift.
+.skel {
+  pointer-events: none;
+  .avatar, .tile, .text > span { background: var(--wash-2); animation: pulse 1.2s var(--ease) infinite alternate; }
+  .text > span { height: 12px; margin: 4px 0; border-radius: var(--r-sm); }
+  @media (prefers-reduced-motion: reduce) { .avatar, .tile, .text > span { animation: none; } }
+}
+@keyframes pulse { to { opacity: .45; } }

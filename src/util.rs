@@ -78,6 +78,14 @@ pub fn e500(e: impl std::fmt::Display) -> Response {
     err_json(500, e)
 }
 
+/// If-None-Match matches `tag` (weak comparison: proxies may add or drop the W/ prefix).
+pub fn fresh(h: &axum::http::HeaderMap, tag: &str) -> bool {
+    let bare = |t: &str| t.trim().trim_start_matches("W/").to_string();
+    h.get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| bare(t) == bare(tag)))
+}
+
 pub fn uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -92,6 +100,19 @@ mod tests {
         assert_eq!(crc32c_b64(b"3\n"), "7irl8A==");
         let body = br#"{"generation":1,"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","schemaVersion":3}"#;
         assert_eq!(crc32c_b64(body), "+9fU5Q==");
+    }
+
+    #[test]
+    fn if_none_match() {
+        let h = |v: &str| {
+            let mut m = axum::http::HeaderMap::new();
+            m.insert(axum::http::header::IF_NONE_MATCH, v.parse().unwrap());
+            m
+        };
+        assert!(fresh(&h(r#"W/"a""#), r#"W/"a""#));
+        assert!(fresh(&h(r#""x", "a""#), r#"W/"a""#), "list, strong form");
+        assert!(!fresh(&h(r#"W/"b""#), r#"W/"a""#));
+        assert!(!fresh(&axum::http::HeaderMap::new(), r#"W/"a""#));
     }
 
     #[test]

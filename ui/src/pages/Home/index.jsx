@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useHistory } from "react-router-dom";
 import moment from "moment";
 import { toast } from "react-toastify";
 import { LuUpload, LuTablet } from "react-icons/lu";
 import apiservice from "../../services/api.service";
+import { mutate, useSWR } from "../../lib/swr";
 import { useAuthState } from "../../common/useAuthContext";
 import FileTypeIcon from "../../components/FileTypeIcon";
 import EmptyState from "../../components/EmptyState";
@@ -158,26 +159,15 @@ export default function Home() {
   const { state: { user } } = useAuthState();
   const history = useHistory();
   const fileInput = useRef(null);
-  const cacheKey = `rmshelf:home:${user.UserID || user.Email}`;
-  // Last visit's numbers paint at once; fresh ones replace them when they arrive.
-  const [data, setData] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(cacheKey)); } catch { return null; }
-  });
-  const [error, setError] = useState(false);
+  // Stale-while-revalidate: last visit's numbers paint at once, fresh ones replace them.
+  // Stats are optional: older servers have no /stats, so the tiles fall back to the document tree.
+  const docs = useSWR("documents");
+  const stats = useSWR("stats");
+  const tree = useMemo(() => docs.data && summarize(docs.data.Entries), [docs.data]);
+  const data = tree && !stats.loading ? { ...tree, server: stats.data ?? null } : null;
+  const error = !!docs.error;
   const [uploading, setUploading] = useState(false);
-
-  const load = () => {
-    setError(false);
-    // Stats are optional: older servers have no /stats, so fall back to the document tree.
-    Promise.all([apiservice.listDocument(), apiservice.stats().catch(() => null)])
-      .then(([r, server]) => {
-        const d = { ...summarize(r.Entries), server };
-        setData(d);
-        try { localStorage.setItem(cacheKey, JSON.stringify(d)); } catch { /* storage full or blocked */ }
-      })
-      .catch(() => setError(true));
-  };
-  useEffect(load, []);
+  const load = () => { mutate("documents"); mutate("stats"); };
 
   const upload = async (e) => {
     const files = Array.from(e.target.files || []);

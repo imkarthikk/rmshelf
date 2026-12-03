@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { LuActivity, LuRefreshCw } from "react-icons/lu";
 
-import useFetch from "../../hooks/useFetch";
+import { useSWR } from "../../lib/swr";
 import EmptyState from "../../components/EmptyState";
 import { EmptyListArt } from "../../components/illustrations";
 import s from "../Integrations/settings.module.scss";
@@ -42,14 +42,24 @@ const exact = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "med
 
 export default function Activity() {
   const [limit, setLimit] = useState(STEP);
-  const [tick, setTick] = useState(0);
-  const { data, error, loading } = useFetch(`audit?limit=${limit}`, tick);
+  const res = useSWR(`audit?limit=${limit}`);
+  // "Load more" keeps the shown rows until the longer list arrives.
+  const prev = useRef();
+  if (res.data) prev.current = res.data;
+  const data = res.data ?? prev.current;
+  const error = !data && res.error;
+  const loading = !data && res.loading;
 
+  const cols = (
+    <div className={`${s.colHead} ${a.cols}`}>
+      <span>Event</span><span>User</span><span className={a.ipCell}>IP</span><span className={a.when}>When</span>
+    </div>
+  );
   const head = (
     <>
       <header className={s.head}>
         <h1>Activity</h1>
-        <button type="button" className="btn btn-ghost btn-icon" onClick={() => setTick((t) => t + 1)} title="Refresh" aria-label="Refresh activity">
+        <button type="button" className="btn btn-ghost btn-icon" onClick={res.mutate} title="Refresh" aria-label="Refresh activity">
           <LuRefreshCw size={18} />
         </button>
       </header>
@@ -61,7 +71,8 @@ export default function Activity() {
     return (
       <>
         {head}
-        <ul className={s.list} aria-busy="true" aria-label="Loading activity">
+        {cols}
+        <ul className={s.list} style={{ borderTop: 0 }} aria-busy="true" aria-label="Loading activity">
           {Array.from({ length: 6 }, (_, i) => (
             <li key={i} className={a.row}>
               <span className={a.bone} style={{ width: 96 }} />
@@ -98,9 +109,7 @@ export default function Activity() {
   return (
     <>
       {head}
-      <div className={`${s.colHead} ${a.cols}`}>
-        <span>Event</span><span>User</span><span className={a.ipCell}>IP</span><span className={a.when}>When</span>
-      </div>
+      {cols}
       <ul className={s.list} style={{ borderTop: 0 }}>
         {data.map((x) => (
           <li key={x.id} className={a.row}>

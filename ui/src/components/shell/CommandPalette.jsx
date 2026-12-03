@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useHistory } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { FileText, Folder, Search } from "lucide-react";
-import apiservice from "../../services/api.service";
+import { useSWR } from "../../lib/swr";
 import { ADMIN, MAIN, SETTINGS, SETTINGS_ROW } from "./nav";
 import s from "./Shell.module.scss";
 
@@ -21,8 +21,10 @@ function flatten(entries, path = "All files", out = []) {
 export default function CommandPalette({ open, onOpenChange, isAdmin }) {
   const history = useHistory();
   const [q, setQ] = useState("");
-  const [docs, setDocs] = useState(null); // null = loading, [] = none
-  const [failed, setFailed] = useState(false);
+  // Shares the Home/Files tree cache, so the palette opens with files already listed.
+  const tree = useSWR(open ? "documents" : null);
+  const failed = !!tree.error;
+  const docs = useMemo(() => (tree.data ? flatten(tree.data.Entries) : failed ? [] : null), [tree.data, failed]); // null = loading
   const [active, setActive] = useState(0);
   const list = useRef(null);
 
@@ -30,13 +32,6 @@ export default function CommandPalette({ open, onOpenChange, isAdmin }) {
     if (!open) return;
     setQ("");
     setActive(0);
-    setFailed(false);
-    let live = true;
-    apiservice
-      .listDocument()
-      .then(({ Entries }) => live && setDocs(flatten(Entries)))
-      .catch(() => live && (setDocs([]), setFailed(true)));
-    return () => { live = false; };
   }, [open]);
 
   const pages = useMemo(

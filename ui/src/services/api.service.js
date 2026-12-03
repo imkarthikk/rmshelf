@@ -1,5 +1,6 @@
 import constants from "../common/constants";
 import { jwtDecode } from "jwt-decode";
+import { clear as clearCache } from "../lib/swr";
 
 class ApiServices {
   header() {
@@ -247,6 +248,7 @@ function integrationError(r) {
 }
 
 function removeUser(){
+  clearCache();
   localStorage.removeItem("currentUser");
   localStorage.removeItem("authToken");
 }

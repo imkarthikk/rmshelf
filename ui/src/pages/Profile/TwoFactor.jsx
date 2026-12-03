@@ -3,6 +3,7 @@ import { Button, Form } from "react-bootstrap";
 import { LuCheck, LuCopy, LuDownload, LuShieldCheck } from "react-icons/lu";
 
 import api from "../../services/api.service";
+import { mutate, peek, revalidate } from "../../lib/swr";
 import PasswordField from "./PasswordField";
 import s from "./Profile.module.scss";
 
@@ -54,7 +55,7 @@ function CodeInput({ value, onChange, onComplete, invalid, id, describedBy, disa
 const spinner = <span className={s.spinner} aria-hidden="true" />;
 
 export default function TwoFactor() {
-  const [status, setStatus] = useState(null); // {enabled, recoveryCodesLeft}
+  const [status, setStatus] = useState(() => peek("2fa")?.data ?? null); // {enabled, recoveryCodesLeft}
   const [loadError, setLoadError] = useState(null);
   const [view, setView] = useState("idle"); // idle | setup | codes | disable
   const [setup, setSetup] = useState(null);
@@ -68,7 +69,7 @@ export default function TwoFactor() {
 
   const load = () => {
     setLoadError(null);
-    api.twofa().then(setStatus).catch((e) => setLoadError(e.message));
+    revalidate("2fa").then(setStatus).catch((e) => setLoadError(e.message));
   };
   useEffect(load, []);
 
@@ -120,6 +121,7 @@ export default function TwoFactor() {
     try {
       await api.twofa("/disable", { password, code: code.trim() });
       setStatus({ enabled: false, recoveryCodesLeft: 0 });
+      mutate("2fa");
       reset();
     } catch (e) {
       const pw = /password/.test(e.message);
@@ -201,7 +203,7 @@ export default function TwoFactor() {
         </div>
         <Form.Check id="tfa-saved" className={s.check} checked={saved} onChange={(e) => setSaved(e.target.checked)} label="I saved my recovery codes somewhere safe" />
         <Button variant="primary" className={s.btn} disabled={!saved}
-          onClick={() => { setStatus({ enabled: true, recoveryCodesLeft: codes.length }); setCodes([]); reset(); }}>
+          onClick={() => { setStatus({ enabled: true, recoveryCodesLeft: codes.length }); mutate("2fa"); setCodes([]); reset(); }}>
           Done
         </Button>
       </div>

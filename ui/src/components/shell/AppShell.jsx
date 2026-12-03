@@ -13,6 +13,7 @@ import CommandPalette from "./CommandPalette";
 import Logo from "./Logo";
 import Sidebar from "./Sidebar";
 import { isAdminUser } from "./nav";
+import { startPrefetch } from "../../lib/prefetch";
 import s from "./Shell.module.scss";
 
 const ACCEPT_ATTR = [...Object.keys(ACCEPT), ".rmdoc", ".epub", ".pdf"].join(",");
@@ -48,6 +49,8 @@ export default function AppShell({ children }) {
   const picker = useRef(null);
 
   useEffect(() => setDrawer(false), [pathname]);
+  const admin = isAdminUser(user);
+  useEffect(() => startPrefetch(admin), [admin]);
   useEffect(() => {
     try { localStorage.setItem(RAIL_KEY, collapsed ? "1" : "0"); } catch { /* storage blocked: lasts this visit */ }
   }, [collapsed]);

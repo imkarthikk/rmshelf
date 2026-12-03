@@ -3,6 +3,7 @@ import { Button, Form, Modal } from "react-bootstrap";
 import { LuAlertTriangle, LuArrowRightLeft, LuCheck, LuChevronRight, LuCloud, LuHardDrive, LuInfo, LuPackage, LuRotateCw, LuServer, LuX } from "react-icons/lu";
 
 import api from "../../services/api.service";
+import { peek, revalidate } from "../../lib/swr";
 import s from "../Integrations/settings.module.scss";
 import t from "./Storage.module.scss";
 
@@ -115,15 +116,17 @@ function Field({ id, label, help, children }) {
 const noFill = { autoComplete: "off", spellCheck: false, "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other" };
 
 export default function Storage() {
-  const [data, setData] = useState(null); // last GET/PUT response
+  const cached = peek("storage")?.data; // last visit's config paints at once
+  const [data, setData] = useState(cached ?? null); // last GET/PUT response
   const [loadErr, setLoadErr] = useState(null);
-  const [form, setForm] = useState(null);
+  const [form, setForm] = useState(() => cached && fromServer(cached));
+  const edited = useRef(false); // a late refresh must not wipe what the user typed
   const [test, setTest] = useState(null); // null | "busy" | {ok, ms, error, detail}
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState(null);
   const [restart, setRestart] = useState(null); // null | "busy" | "back" | error text
-  const [job, setJob] = useState(null); // the latest storage move (GET /storage/migration)
+  const [job, setJob] = useState(cached?.migration || null); // the latest storage move (GET /storage/migration)
   const [watched, setWatched] = useState(false); // this page saw the move run
   const [dismissed, setDismissed] = useState(null); // id of a finished move the user closed
   const [mode, setMode] = useState("move"); // confirm dialog: "move" | "switch"
@@ -134,12 +137,13 @@ export default function Storage() {
   const alive = useRef(true);
   const seq = useRef(0); // drops a test result when the form changed after the test started
   const timer = useRef(null);
-  useEffect(() => () => { alive.current = false; clearTimeout(timer.current); }, []);
+  // On leave, refresh the cache so the next visit paints what was saved here.
+  useEffect(() => () => { alive.current = false; clearTimeout(timer.current); revalidate("storage").catch(() => {}); }, []);
 
   const load = () => {
     setLoadErr(null);
-    api.storage()
-      .then((d) => { setData(d); setForm(fromServer(d)); setJob(d.migration || null); })
+    revalidate("storage")
+      .then((d) => { setData(d); if (!edited.current) setForm(fromServer(d)); setJob(d.migration || null); })
       .catch((e) => setLoadErr(e.message || "Could not load the storage settings."));
   };
   useEffect(load, []);
@@ -179,6 +183,7 @@ export default function Storage() {
   }, [live]);
 
   const changed = () => {
+    edited.current = true;
     seq.current++;
     clearTimeout(timer.current);
     setTest(null);

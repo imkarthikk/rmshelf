@@ -1,6 +1,6 @@
 //! The built React app (ui/dist), compiled into the binary. SPA fallback to index.html.
 use crate::util::{empty, err_json};
-use axum::http::{header, Method, Uri};
+use axum::http::{header, HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
 
@@ -35,38 +35,39 @@ const API: &[&str] = &[
     "/report",
 ];
 
-fn serve(path: &str) -> Option<Response> {
+fn serve(path: &str, h: &HeaderMap) -> Option<Response> {
     let f = Ui::get(path)?;
+    // weak: the compression layer may re-encode the body
+    let tag = format!("W/\"{}\"", hex::encode(&f.metadata.sha256_hash()[..8]));
     let cache = if path.starts_with("assets/") {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
     };
-    Some(
-        (
-            [
-                (header::CONTENT_TYPE, f.metadata.mimetype().to_string()),
-                (header::CACHE_CONTROL, cache.into()),
-            ],
-            f.data,
-        )
-            .into_response(),
-    )
+    let hs = [
+        (header::CONTENT_TYPE, f.metadata.mimetype().to_string()),
+        (header::CACHE_CONTROL, cache.into()),
+        (header::ETAG, tag.clone()),
+    ];
+    if crate::util::fresh(h, &tag) {
+        return Some((axum::http::StatusCode::NOT_MODIFIED, hs).into_response());
+    }
+    Some((hs, f.data).into_response())
 }
 
-pub async fn fallback(method: Method, uri: Uri) -> Response {
+pub async fn fallback(method: Method, uri: Uri, h: HeaderMap) -> Response {
     let path = uri.path();
     if method != Method::GET && method != Method::HEAD {
         return empty(404);
     }
     let p = path.trim_start_matches('/');
-    if let Some(r) = (!p.is_empty()).then(|| serve(p)).flatten() {
+    if let Some(r) = (!p.is_empty()).then(|| serve(p, &h)).flatten() {
         return r;
     }
     if is_api(path) {
         return err_json(404, "not found");
     }
-    serve("index.html").unwrap_or_else(|| empty(404))
+    serve("index.html", &h).unwrap_or_else(|| empty(404))
 }
 
 fn is_api(path: &str) -> bool {

@@ -1,6 +1,5 @@
 import React, {useState} from "react";
-import useFetch from "../../hooks/useFetch";
-import Spinner from "../../components/Spinner";
+import { useSWR } from "../../lib/swr";
 import EmptyState from "../../components/EmptyState";
 import { EmptyListArt } from "../../components/illustrations";
 import {Button, Modal} from "react-bootstrap";
@@ -29,14 +28,10 @@ function detail(i: Record<string, string | undefined>) {
 }
 
 const Integrations = () => {
-  const [index, setIndex] = useState(0);
-  const { data: integrationList, error, loading } = useFetch(`${integrationListUrl}`, index);
+  const { data: integrationList, error, loading, mutate: refresh } = useSWR(integrationListUrl);
   const [ state, setState ] = useState({showModal: 0, modalIntegration: null});
   const [ del, setDel ] = useState<{id: string, name: string} | null>(null);
   const [ delBusy, setDelBusy ] = useState(false);
-  const refresh = () =>{
-    setIndex(previous => previous+1)
-  }
 
   function openModal(index: number) {
     if (!integrationList) return;
@@ -101,7 +96,18 @@ const Integrations = () => {
   );
 
   if (loading) {
-    return <>{head}<Spinner /></>
+    return (
+      <>
+        {head}
+        <ul className={s.list} aria-busy="true" aria-label="Loading integrations">
+          {[140, 180].map((w) => (
+            <li key={w} className={`${s.row} ${s.skel}`}>
+              <span className={s.rowMain}><span className={s.tile} /><span className={s.text}><span style={{ width: w }} /><span style={{ width: w + 40 }} /></span></span>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
   }
 
   if (error) {

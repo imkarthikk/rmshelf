@@ -116,7 +116,10 @@ async fn main() {
         .merge(integrations::routes())
         .merge(totp::routes())
         .merge(storage::routes())
-        .fallback(embed::fallback)
+        .fallback(axum::handler::Handler::layer(
+            embed::fallback,
+            headers::compression(),
+        ))
         .layer(middleware::from_fn(ratelimit::layer))
         .layer(middleware::map_response(ensure_content_type))
         .layer(middleware::map_response(headers::layer))

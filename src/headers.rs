@@ -4,6 +4,7 @@ use axum::response::Response;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
+use tower_http::compression::predicate::{DefaultPredicate, Predicate};
 
 /// 'sha256-…' for every inline <script> in the page (the no-flash theme script).
 fn script_hashes(html: &str) -> String {
@@ -38,6 +39,19 @@ static CSP: LazyLock<HeaderValue> = LazyLock::new(|| {
 });
 static HSTS: LazyLock<bool> =
     LazyLock::new(|| std::env::var("PUBLIC_TLS").is_ok_and(|v| v.trim() == "true"));
+
+/// br/gzip for the web UI and /ui/api only (device sync stays byte-exact). Skips already-packed
+/// payloads: downloads (octet-stream), PDF, EPUB, zip, fonts, images.
+pub fn compression() -> tower_http::compression::CompressionLayer<impl Predicate> {
+    use tower_http::compression::predicate::NotForContentType as Not;
+    let p = DefaultPredicate::new()
+        .and(Not::const_new("application/octet-stream"))
+        .and(Not::const_new("application/pdf"))
+        .and(Not::const_new("application/epub"))
+        .and(Not::const_new("application/zip"))
+        .and(Not::const_new("font/"));
+    tower_http::compression::CompressionLayer::new().compress_when(p)
+}
 
 pub async fn layer(mut r: Response) -> Response {
     let html = r

@@ -10,8 +10,7 @@ import {
 import apiservice from "../../services/api.service";
 import EmptyState from "../../components/EmptyState";
 import FolderIcon from "../../components/FolderIcon";
-import FileList, { ownsKeys } from "./FileList";
-import { downloadDoc } from "./File";
+import FileList, { downloadDoc, ownsKeys } from "./FileList";
 import { updateDoc } from "./index";
 import { ACCEPT, MAX_SIZE, DropOverlay, uploadFilesInBatches } from "./Upload";
 import s from "./Documents.module.scss";
@@ -39,7 +38,7 @@ const KEYS = [
   [["?"], "Show shortcuts"],
 ];
 
-export default function Folder({ folder, trail, loading, index, isInside, onOpen, onMove, refresh, banner }) {
+export default function Folder({ folder, trail, loading, index, isInside, onOpen, onMove, refresh, shift, banner }) {
   const [view, setView] = useState(() => {
     try {
       return localStorage.getItem(VIEW_KEY) || "list";
@@ -99,13 +98,13 @@ export default function Folder({ folder, trail, loading, index, isInside, onOpen
   // Delete outside Trash = move to Trash (PUT parentId "trash"); DELETE on the server is permanent.
   const moveAll = (list, to, pending) => {
     const done = [];
-    const run = (async () => {
+    const run = shift(list.map((it) => [it.id, to(it)]), async () => {
       for (const it of list) {
         await updateDoc(it, it.name, to(it));
         done.push(it);
       }
-    })();
-    return toast.promise(run, { pending }).then(() => [done], (err) => [done, err]).finally(refresh);
+    });
+    return toast.promise(run, { pending }).then(() => [done], (err) => [done, err]);
   };
 
   const restore = async (list, from) => {

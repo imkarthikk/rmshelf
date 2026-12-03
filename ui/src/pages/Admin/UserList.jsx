@@ -3,8 +3,7 @@ import { toast } from "react-toastify";
 import { Alert, Button, Form, Modal } from "react-bootstrap";
 import { LuPencil, LuPlus, LuSearch, LuShieldCheck, LuShieldOff, LuTrash2, LuUsers } from "react-icons/lu";
 
-import useFetch from "../../hooks/useFetch";
-import Spinner from "../../components/Spinner";
+import { useSWR } from "../../lib/swr";
 import UserProfileModal from "./UserProfileModal";
 import NewUserModal from "./NewUserModal";
 import apiService from "../../services/api.service";
@@ -20,16 +19,12 @@ const NewUser = 1;
 const UpdateUser = 2;
 
 export default function UserList() {
-  const [index, setIndex] = useState(false);
-  const { data: userList, error, loading } = useFetch(`${userListUrl}`, index);
+  const { data: userList, error, loading, mutate: refresh } = useSWR(userListUrl);
   const [ state, setState ] = useState({showModal: 0, modalUser: null});
   const [query, setQuery] = useState("");
   const [off2fa, setOff2fa] = useState(null); // user whose 2FA the admin is turning off
   const [offBusy, setOffBusy] = useState(false);
   const [offErr, setOffErr] = useState(null);
-  const refresh = () =>{
-    setIndex(previous => previous+1)
-  }
 
   function openModal(index) {
     let user = userList[index];
@@ -46,8 +41,35 @@ export default function UserList() {
     });
   }
 
+  const head = (
+    <>
+      <header className={s.head}>
+        <h1>Members</h1>
+        <Button variant="primary" className={s.addBtn} onClick={() => setState({ showModal: NewUser })}>
+          <LuPlus size={18} /> New user
+        </Button>
+      </header>
+      <p className={s.lede}>People who can sign in to this rM Shelf and pair a tablet.</p>
+    </>
+  );
+
   if (loading) {
-    return <Spinner />
+    return (
+      <>
+        {head}
+        <div className={s.toolbar} style={{ height: 40 }} />
+        <div className={`${s.colHead} ${s.memberCols}`}>
+          <span>Name</span><span className={s.cell}>Role</span><span className={s.cell}>Added</span><span />
+        </div>
+        <ul className={s.list} style={{ borderTop: 0 }} aria-busy="true" aria-label="Loading members">
+          {[160, 120, 140].map((w) => (
+            <li key={w} className={`${s.row} ${s.skel}`}>
+              <span className={s.rowMain}><span className={s.avatar} /><span className={s.text}><span style={{ width: w }} /><span style={{ width: w + 60 }} /></span></span>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
   }
 
   if (error) {
@@ -57,12 +79,6 @@ export default function UserList() {
         {`Error ${error.status}: ${error.statusText}`}
       </Alert>
     );
-  }
-
-  const newUser = e => {
-    setState({
-      showModal: NewUser,
-    });
   }
 
   const onSave  = () => {
@@ -123,13 +139,7 @@ export default function UserList() {
 
   return (
     <>
-      <header className={s.head}>
-        <h1>Members</h1>
-        <Button variant="primary" className={s.addBtn} onClick={newUser}>
-          <LuPlus size={18} /> New user
-        </Button>
-      </header>
-      <p className={s.lede}>People who can sign in to this rM Shelf and pair a tablet.</p>
+      {head}
 
       {!userList.length ? (
         <EmptyState icon={<EmptyListArt icon={<LuUsers size={18} />} />} title="No users" body="Add the first person who can sign in." />

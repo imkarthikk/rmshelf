@@ -55,6 +55,7 @@ pub fn routes() -> Router<St> {
             "/ui/api/screenshare/{*rest}",
             any(|_u: WebUser| async { err_json(404, "no active session") }),
         )
+        .layer(crate::headers::compression())
 }
 
 fn body<T: DeserializeOwned>(b: &[u8]) -> Result<T, Response> {
@@ -408,8 +409,27 @@ fn tree(all: &[DocInfo]) -> Value {
     json!({"Entries": out(entries), "Trash": out(trash)})
 }
 
-async fn list(State(st): State<St>, w: WebUser) -> R {
-    Ok(Json(tree(&docs(&st, &w.uid).await?)).into_response())
+/// Conditional GET: the ETag names the root (every commit, trash moves included, writes a new one),
+/// so a repeat load is one SQLite read and a 304. Only a complete list gets a tag.
+async fn list(State(st): State<St>, w: WebUser, h: HeaderMap) -> R {
+    let root = st.db.root(&w.uid).map_err(e500)?;
+    let tag = root.as_ref().map(|(r, g)| format!("W/\"{g}-{r}\""));
+    let hs = |t: &str| {
+        [
+            (header::ETAG, t.to_string()),
+            (header::CACHE_CONTROL, "private, no-cache".into()),
+        ]
+    };
+    if let Some(t) = tag.as_deref().filter(|t| fresh(&h, t)) {
+        return Ok((StatusCode::NOT_MODIFIED, hs(t)).into_response());
+    }
+    let body = Json(tree(&docs(&st, &w.uid).await?));
+    match (&root, &tag) {
+        (Some((r, _)), Some(t)) if sync::docs_memo(&w.uid, r).is_some() => {
+            Ok((hs(t), body).into_response())
+        }
+        _ => Ok(([(header::CACHE_CONTROL, "private, no-cache")], body).into_response()),
+    }
 }
 
 async fn download(
@@ -463,16 +483,23 @@ async fn download(
     let suffix = format!(".v{}.pdf", notebook::RENDER_VERSION);
     let dir = st.cfg.datadir.join("export-cache");
     let cache = dir.join(format!("{}{suffix}", e.hash));
-    if let Ok(b) = tokio::fs::read(&cache).await {
-        return ok(b.into());
+    // `?pages=N`: only the first N pages, never cached, so the viewer paints before the full PDF is ready.
+    let first: Option<usize> = q.get("pages").and_then(|v| v.parse().ok());
+    if first.is_none() {
+        if let Ok(b) = tokio::fs::read(&cache).await {
+            return ok(b.into());
+        }
     }
     let content = files.iter().find(|f| f.name.ends_with(".content"));
-    let ids = match content {
+    let mut ids = match content {
         Some(f) => notebook::page_ids(&read(f).await?),
         None => vec![],
     };
     if ids.is_empty() {
         return Err(err_json(500, "export failed: no pages in this document"));
+    }
+    if let Some(n) = first {
+        ids.truncate(n.max(1));
     }
     let wanted: Vec<_> = ids
         .into_iter()
@@ -500,6 +527,9 @@ async fn download(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     let pdf = notebook::pdf(&pages);
+    if first.is_some() {
+        return ok(pdf.into());
+    }
     if tokio::fs::create_dir_all(&dir).await.is_ok() {
         // First write since start: drop PDFs from other renderer versions.
         static PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

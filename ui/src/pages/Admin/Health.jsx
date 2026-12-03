@@ -1,8 +1,7 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import { LuRefreshCw, LuTablet } from "react-icons/lu";
 
-import useFetch from "../../hooks/useFetch";
+import { useSWR } from "../../lib/swr";
 import EmptyState from "../../components/EmptyState";
 import { EmptyListArt } from "../../components/illustrations";
 import { size } from "../Home";
@@ -34,9 +33,7 @@ function Tile({ label, value, title }) {
 }
 
 export default function Health() {
-  const [tick, setTick] = useState(0);
-  const refresh = () => setTick((t) => t + 1);
-  const { data, error, loading } = useFetch("stats", tick);
+  const { data, error, loading, mutate: refresh } = useSWR("stats");
   const sync = useImportProgress(refresh);
 
   const head = (
@@ -52,7 +49,7 @@ export default function Health() {
     </>
   );
 
-  if (loading && !data) {
+  if (loading) {
     return (
       <>
         {head}

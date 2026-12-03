@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { Dropdown } from "react-bootstrap";
 import moment from "moment";
 import { LuArrowDown, LuArrowUp, LuDownload, LuMoreHorizontal } from "react-icons/lu";
 import FolderIcon from "../../components/FolderIcon";
 import FileTypeIcon from "../../components/FileTypeIcon";
+import { toast } from "react-toastify";
+import apiservice from "../../services/api.service";
 import s from "./Documents.module.scss";
 
 export const DND = "application/x-rmshelf-ids";
@@ -22,6 +24,22 @@ export const ownsKeys = (e) =>
 
 export const ItemIcon = ({ item, size }) =>
   item.isFolder ? <FolderIcon size={size} shared={!!item.shared} /> : <FileTypeIcon type={item.type} size={size} />;
+
+export function downloadDoc(node, type = "pdf") {
+  return apiservice
+    .download(node.id, type === "pdf" ? undefined : type)
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${node.name}.${type}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    })
+    .catch(() => toast.error(`Could not download “${node.name}”.`));
+}
 
 export function formatBytes(bytes) {
   if (!bytes) return "—";
@@ -106,42 +124,9 @@ export default function FileList({ items, view, selected, setSelected, bar, onOp
     </button>
   );
 
-  const itemProps = (it) => ({
-    tabIndex: 0,
-    draggable: true,
-    "data-id": it.id,
-    onClick: (e) => (e.shiftKey ? pick(e, it.id) : onOpen(it)),
-    onKeyDown: (e) => {
-      if (e.target !== e.currentTarget) return;
-      if (e.key === "Enter") onOpen(it);
-      if (e.key === " ") {
-        e.preventDefault();
-        toggle(it.id);
-      }
-    },
-    onDragStart: (e) => {
-      const ids = selected.has(it.id) ? [...selected] : [it.id];
-      e.dataTransfer.setData(DND, JSON.stringify(ids));
-      e.dataTransfer.effectAllowed = "move";
-    },
-    ...(it.isFolder && {
-      onDragOver: (e) => {
-        if (!e.dataTransfer.types.includes(DND)) return;
-        e.preventDefault();
-        setDropId(it.id);
-      },
-      onDragLeave: () => setDropId(null),
-      onDrop: (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setDropId(null);
-        const ids = dragIds(e).filter((id) => id !== it.id);
-        if (ids.length) onMove(ids, it.id);
-      },
-    }),
-  });
-
-  const cls = (base, it) => [base, selected.has(it.id) && s.selected, dropId === it.id && s.dropTarget].filter(Boolean).join(" ");
+  // Rows read the latest handlers through a ref, so a selection change re-renders only the rows it touches.
+  const live = useRef();
+  live.current = { selected, pick, toggle, onOpen, onAction, onMove, setDropId };
 
   const header = (
     <div className={`${s.headRow} ${selected.size ? s.selecting : ""} ${view === "list" ? "" : s.flexHead}`}>
@@ -164,59 +149,107 @@ export default function FileList({ items, view, selected, setSelected, bar, onOp
     </div>
   );
 
+  const rows = sorted.map((it) => (
+    <Item key={it.id} it={it} view={view} isSel={selected.has(it.id)} isDrop={dropId === it.id} live={live} />
+  ));
+
   if (view === "list") {
     return (
       <div className={`${s.list} ${selected.size ? s.selecting : ""}`} role="grid" aria-label="Files">
         {header}
-        {sorted.map((it) => (
-          <div key={it.id} role="row" aria-selected={selected.has(it.id)} className={cls(s.row, it)} {...itemProps(it)}>
-            <div className={s.checkCell} onClick={(e) => { e.stopPropagation(); pick(e, it.id); }}>
-              <Check label={`Select ${it.name}`} checked={selected.has(it.id)} onChange={(e) => pick(e.nativeEvent, it.id)} />
-            </div>
-            <div className={s.colName}>
-              <ItemIcon item={it} size={32} />
-              <span className={s.name} title={it.name}>{it.name}</span>
-            </div>
-            <div className={s.colSize}>
-              {it.isFolder ? `${it.children?.length || 0} item${it.children?.length === 1 ? "" : "s"}` : formatBytes(it.size)}
-            </div>
-            <div className={s.colModified}>{when(it.lastModified)}</div>
-            <div className={s.colActions} onClick={(e) => e.stopPropagation()}>
-              {!it.isFolder && (
-                <button type="button" className={s.iconBtn} aria-label={`Download ${it.name}`} title="Download PDF" onClick={() => onAction("pdf", [it])}>
-                  <LuDownload size={18} />
-                </button>
-              )}
-              <RowMenu item={it} onAction={onAction} />
-            </div>
-          </div>
-        ))}
+        {rows}
       </div>
     );
   }
 
-  const large = view === "large";
   return (
     <div className={selected.size ? s.selecting : ""}>
       {header}
-      <div className={`${s.grid} ${large ? s.gridLarge : ""}`} role="list" aria-label="Files">
-        {sorted.map((it) => (
-          <div key={it.id} role="listitem" aria-selected={selected.has(it.id)} className={cls(s.tile, it)} {...itemProps(it)}>
-            <div className={s.thumb}>
-              <ItemIcon item={it} size={large ? 112 : 72} />
-              <span className={s.tileCheck} onClick={(e) => { e.stopPropagation(); pick(e, it.id); }}>
-                <Check label={`Select ${it.name}`} checked={selected.has(it.id)} onChange={(e) => pick(e.nativeEvent, it.id)} />
-              </span>
-              <RowMenu item={it} onAction={onAction} className={s.tileMenu} />
-            </div>
-            <div className={s.tileName}>
-              <ItemIcon item={it} size={20} />
-              <span className={s.name} title={it.name}>{it.name}</span>
-            </div>
-            <div className={s.tileMeta}>{when(it.lastModified)}</div>
-          </div>
-        ))}
+      <div className={`${s.grid} ${view === "large" ? s.gridLarge : ""}`} role="list" aria-label="Files">
+        {rows}
       </div>
     </div>
   );
 }
+
+const Item = memo(function Item({ it, view, isSel, isDrop, live }) {
+  const L = () => live.current;
+  const props = {
+    tabIndex: 0,
+    draggable: true,
+    "data-id": it.id,
+    "aria-selected": isSel,
+    className: [view === "list" ? s.row : s.tile, isSel && s.selected, isDrop && s.dropTarget].filter(Boolean).join(" "),
+    onClick: (e) => (e.shiftKey ? L().pick(e, it.id) : L().onOpen(it)),
+    onKeyDown: (e) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === "Enter") L().onOpen(it);
+      if (e.key === " ") {
+        e.preventDefault();
+        L().toggle(it.id);
+      }
+    },
+    onDragStart: (e) => {
+      const sel = L().selected;
+      e.dataTransfer.setData(DND, JSON.stringify(sel.has(it.id) ? [...sel] : [it.id]));
+      e.dataTransfer.effectAllowed = "move";
+    },
+    ...(it.isFolder && {
+      onDragOver: (e) => {
+        if (!e.dataTransfer.types.includes(DND)) return;
+        e.preventDefault();
+        L().setDropId(it.id);
+      },
+      onDragLeave: () => L().setDropId(null),
+      onDrop: (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        L().setDropId(null);
+        const ids = dragIds(e).filter((id) => id !== it.id);
+        if (ids.length) L().onMove(ids, it.id);
+      },
+    }),
+  };
+  const pickMe = (e) => { e.stopPropagation(); L().pick(e, it.id); };
+  const check = <Check label={`Select ${it.name}`} checked={isSel} onChange={(e) => L().pick(e.nativeEvent, it.id)} />;
+  const onAction = (...a) => L().onAction(...a);
+
+  if (view === "list") {
+    return (
+      <div role="row" {...props}>
+        <div className={s.checkCell} onClick={pickMe}>{check}</div>
+        <div className={s.colName}>
+          <ItemIcon item={it} size={32} />
+          <span className={s.name} title={it.name}>{it.name}</span>
+        </div>
+        <div className={s.colSize}>
+          {it.isFolder ? `${it.children?.length || 0} item${it.children?.length === 1 ? "" : "s"}` : formatBytes(it.size)}
+        </div>
+        <div className={s.colModified}>{when(it.lastModified)}</div>
+        <div className={s.colActions} onClick={(e) => e.stopPropagation()}>
+          {!it.isFolder && (
+            <button type="button" className={s.iconBtn} aria-label={`Download ${it.name}`} title="Download PDF" onClick={() => onAction("pdf", [it])}>
+              <LuDownload size={18} />
+            </button>
+          )}
+          <RowMenu item={it} onAction={onAction} />
+        </div>
+      </div>
+    );
+  }
+  const large = view === "large";
+  return (
+    <div role="listitem" {...props}>
+      <div className={s.thumb}>
+        <ItemIcon item={it} size={large ? 112 : 72} />
+        <span className={s.tileCheck} onClick={pickMe}>{check}</span>
+        <RowMenu item={it} onAction={onAction} className={s.tileMenu} />
+      </div>
+      <div className={s.tileName}>
+        <ItemIcon item={it} size={20} />
+        <span className={s.name} title={it.name}>{it.name}</span>
+      </div>
+      <div className={s.tileMeta}>{when(it.lastModified)}</div>
+    </div>
+  );
+});

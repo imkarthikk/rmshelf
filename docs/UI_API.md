@@ -225,6 +225,8 @@ Default `type=pdf`. Body: the file bytes, `application/octet-stream`.
   draw blank). The PDF is cached as `export-cache/<index hash>.v<RENDER_VERSION>.pdf`, and the
   first write after start deletes cached PDFs of other renderer versions. The viewer loads
   `/ui/api/documents/:id` directly with react-pdf.
+- `pdf` + `pages=N` (notebooks only): just the first N pages, rendered fresh and never cached.
+  The viewer shows it while the full PDF loads.
 - `epub`: the original EPUB. The tablet's sibling `.pdf` for an EPUB is blank pages, so the
   viewer asks for this and renders it with epub.js.
 - `rmdoc`: the .rmdoc zip, with `Content-Disposition: attachment; filename="<id>.rmdoc"`.
