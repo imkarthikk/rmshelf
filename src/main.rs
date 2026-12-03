@@ -123,7 +123,14 @@ async fn main() {
         // shortcut: no upload size cap (tablet blobs and PDFs can be large); add one if exposed to untrusted users.
         .layer(DefaultBodyLimit::disable())
         .layer(tower_http::trace::TraceLayer::new_for_http())
-        .with_state(st);
+        .with_state(st.clone());
+
+    // Fill the doc cache now so the first page load after a restart is not the slow one.
+    tokio::spawn(async move {
+        for u in st.db.users().unwrap_or_default() {
+            let _ = sync::docs(&st, &u.id).await;
+        }
+    });
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await

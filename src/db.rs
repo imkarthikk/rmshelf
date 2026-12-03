@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS migrations(id TEXT PRIMARY KEY, state TEXT NOT NULL, 
   route TEXT NOT NULL, from_place TEXT NOT NULL, to_place TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
   done INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, error TEXT, started_at TEXT NOT NULL,
   finished_at TEXT);
+CREATE TABLE IF NOT EXISTS doc_cache(user_id TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL,
+  info TEXT NOT NULL, PRIMARY KEY(user_id, name, hash));
 ";
 
 fn row_user(r: &rusqlite::Row) -> Result<User> {
@@ -59,6 +61,45 @@ impl Db {
 
     pub fn c(&self) -> MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Cached `DocInfo` per (doc id, doc index hash) for one user. A hash never changes meaning.
+    pub fn doc_cache(
+        &self,
+        uid: &str,
+    ) -> Result<std::collections::HashMap<(String, String), crate::sync::DocInfo>> {
+        let c = self.c();
+        let mut q = c.prepare("SELECT name, hash, info FROM doc_cache WHERE user_id = ?1")?;
+        let rows = q.query_map([uid], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        Ok(rows
+            .filter_map(|r| r.ok())
+            .filter_map(|(n, h, i)| Some(((n, h), serde_json::from_str(&i).ok()?)))
+            .collect())
+    }
+
+    /// Store one doc's info; older hashes of the same doc are dropped so the table stays one row per doc.
+    pub fn doc_cache_put(&self, uid: &str, hash: &str, d: &crate::sync::DocInfo) -> Result<()> {
+        let c = self.c();
+        c.execute(
+            "DELETE FROM doc_cache WHERE user_id = ?1 AND name = ?2",
+            (uid, &d.id),
+        )?;
+        c.execute(
+            "INSERT INTO doc_cache(user_id, name, hash, info) VALUES (?1, ?2, ?3, ?4)",
+            (
+                uid,
+                &d.id,
+                hash,
+                serde_json::to_string(d).unwrap_or_default(),
+            ),
+        )?;
+        Ok(())
     }
 
     /// `None` when the user exists. The first user becomes admin.
@@ -190,6 +231,27 @@ mod tests {
             "stale generation -> 412"
         );
         assert_eq!(db.root("u").unwrap(), Some(("b".into(), 2)));
+    }
+
+    #[test]
+    fn doc_cache_keeps_one_row_per_doc() {
+        let db = Db::open(":memory:");
+        let d = |name: &str| crate::sync::DocInfo {
+            id: "d1".into(),
+            name: name.into(),
+            folder: false,
+            parent: String::new(),
+            typ: "pdf".into(),
+            modified_ms: 1,
+            size: 2,
+            deleted: false,
+        };
+        db.doc_cache_put("u", "h1", &d("old")).unwrap();
+        db.doc_cache_put("u", "h2", &d("new")).unwrap();
+        let c = db.doc_cache("u").unwrap();
+        assert_eq!(c.len(), 1, "an edit replaces the old hash");
+        assert_eq!(c[&("d1".into(), "h2".into())].name, "new");
+        assert!(db.doc_cache("other").unwrap().is_empty());
     }
 
     #[test]

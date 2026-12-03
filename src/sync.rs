@@ -199,6 +199,7 @@ where
 }
 
 /// One document as the UI sees it.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct DocInfo {
     pub id: String,
     pub name: String,
@@ -245,16 +246,34 @@ pub async fn doc_info(st: &St, uid: &str, e: &Entry) -> Option<DocInfo> {
 }
 
 /// All docs in the current root. Docs with unreadable blobs are skipped (partial device sync).
-/// 16 docs in flight: remote backends pay one round trip per blob.
+/// A doc entry's hash names its content, so its info never goes stale: it is cached in SQLite by
+/// (name, hash) and only new or edited docs are read from storage (16 in flight, one round trip per blob).
 pub async fn docs(st: &St, uid: &str) -> Result<Vec<DocInfo>, Response> {
     use futures::stream::{self, StreamExt};
     let es = root_entries(st, uid).await?.0;
-    let all: Vec<Option<DocInfo>> = stream::iter(es)
-        .map(|e| async move { doc_info(st, uid, &e).await })
+    let mut cached = st.db.doc_cache(uid).map_err(e500)?;
+    let (hit, miss): (Vec<_>, Vec<_>) = es
+        .into_iter()
+        .partition(|e| cached.contains_key(&(e.name.clone(), e.hash.clone())));
+    let mut out: Vec<DocInfo> = hit
+        .iter()
+        .filter_map(|e| cached.remove(&(e.name.clone(), e.hash.clone())))
+        .collect();
+    let fresh: Vec<(String, Option<DocInfo>)> = stream::iter(miss)
+        .map(|e| async move {
+            let d = doc_info(st, uid, &e).await;
+            (e.hash, d)
+        })
         .buffered(16)
         .collect()
         .await;
-    Ok(all.into_iter().flatten().collect())
+    for (hash, d) in fresh {
+        if let Some(d) = d {
+            let _ = st.db.doc_cache_put(uid, &hash, &d);
+            out.push(d);
+        }
+    }
+    Ok(out)
 }
 
 // ---------- device endpoints (PROTOCOL 8, 9) ----------
