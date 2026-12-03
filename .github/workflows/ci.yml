@@ -144,7 +144,7 @@ jobs:
         run: |
           docker run -d --name rmshelf -p 3231:3000 rmshelf:ci
           for _ in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:3231/health && break; sleep 0.5; done
-          curl -sf http://127.0.0.1:3231/ | grep -q '<title>rmshelf' || { docker logs rmshelf; exit 1; }
+          curl -sf http://127.0.0.1:3231/ | grep -q '<title>rM Shelf' || { docker logs rmshelf; exit 1; }
           test "$(docker exec rmshelf id -u)" = 10001
           creds='{"email":"ci@example.com","password":"ci-password-1"}'
           docker exec rmshelf curl -sf -d "$creds" http://127.0.0.1:3000/ui/api/register
