@@ -10,7 +10,7 @@ Self-hosted reMarkable cloud, rebuilt in Rust.
 - Speaks the reMarkable sync protocol (v3/v4) — works with stock firmware
 - Install anywhere: `curl -fsSL https://raw.githubusercontent.com/imkarthikk/rmshelf/master/install.sh | sh`
 
-Status: under active development. Not yet compatible with production devices.
+Status: in daily use. Verified end to end on 2026-12-03 with a paired reMarkable tablet (pairing, full library sync of 311 documents, and a PDF uploaded in the web UI that appeared and rendered on the tablet). Still under active development.
 
 ## Quickstart
 
