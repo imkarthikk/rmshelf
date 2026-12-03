@@ -9,6 +9,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
+use futures::StreamExt;
 use rusqlite::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -404,7 +405,16 @@ async fn download(
     {
         return ok(read(f).await?);
     }
-    // Notebook: render the pen strokes of each page.
+    // Notebook: render the pen strokes of each page. The PDF is cached by the document's index
+    // hash (it changes on every edit), because a 100-page notebook is 100+ blob reads from S3.
+    let cache = st
+        .cfg
+        .datadir
+        .join("export-cache")
+        .join(format!("{}.pdf", e.hash));
+    if let Ok(b) = tokio::fs::read(&cache).await {
+        return ok(b.into());
+    }
     let content = files.iter().find(|f| f.name.ends_with(".content"));
     let ids = match content {
         Some(f) => notebook::page_ids(&read(f).await?),
@@ -413,15 +423,36 @@ async fn download(
     if ids.is_empty() {
         return Err(err_json(500, "export failed: no pages in this document"));
     }
-    let mut pages = vec![];
-    for p in &ids {
-        let rm = format!("{id}/{p}.rm");
-        pages.push(match files.iter().find(|f| f.name == rm) {
-            Some(f) => notebook::strokes(&read(f).await?),
-            None => None,
-        });
+    let wanted: Vec<Option<String>> = ids
+        .iter()
+        .map(|p| {
+            let rm = format!("{id}/{p}.rm");
+            files.iter().find(|f| f.name == rm).map(|f| f.hash.clone())
+        })
+        .collect();
+    let (stref, uid) = (&st, &w.uid);
+    let pages = futures::stream::iter(wanted)
+        .map(|h| async move {
+            match h {
+                Some(h) => blobs::read(stref, uid, &h)
+                    .await
+                    .map(|b| notebook::strokes(&b)),
+                None => Ok(None),
+            }
+        })
+        .buffered(16)
+        .collect::<Vec<Result<_, Response>>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    let pdf = notebook::pdf(&pages);
+    if tokio::fs::create_dir_all(cache.parent().unwrap())
+        .await
+        .is_ok()
+    {
+        let _ = tokio::fs::write(&cache, &pdf).await;
     }
-    ok(notebook::pdf(&pages).into())
+    ok(pdf.into())
 }
 
 async fn remove(
