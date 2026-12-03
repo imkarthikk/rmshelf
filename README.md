@@ -10,6 +10,17 @@ Self-hosted reMarkable cloud, rebuilt in Rust.
 - Speaks the reMarkable sync protocol (v3/v4) — works with stock firmware
 - Install anywhere: `curl -fsSL https://raw.githubusercontent.com/imkarthikk/rmshelf/master/install.sh | sh`
 
+![A handwritten notebook open in the web viewer](docs/img/screenshot-notebook.png)
+
+| | |
+|---|---|
+| ![Home with library stats and weekly activity](docs/img/screenshot-home.png) | ![A PDF open in the viewer](docs/img/screenshot-pdf.png) |
+| Home: library stats and weekly activity | PDFs open right in the browser |
+| ![Library health with paired tablets and storage by folder](docs/img/screenshot-health.png) | ![Files with the sidebar collapsed](docs/img/screenshot-collapsed.png) |
+| Health: paired tablets and storage by folder | Files, with the sidebar collapsed |
+
+Screenshots show a demo library with made-up documents.
+
 Status: in daily use. Verified end to end on 2026-12-03 with a paired reMarkable tablet (pairing, full library sync of 311 documents, and a PDF uploaded in the web UI that appeared and rendered on the tablet). Still under active development.
 
 ## Quickstart
@@ -157,3 +168,7 @@ in Settings > Storage (or choose This server's disk) and restart: sign-in and th
 
 Tests: `cargo test`, `scripts/audit-check.sh`, `scripts/totp-check.sh`, `scripts/sync-walk.sh` (against a running server), `BIN=target/debug/rmshelf scripts/conformance.sh`,
 `scripts/s3-test.sh` (S3 backend against a throwaway MinIO container, needs Docker).
+
+## License
+
+AGPL-3.0, see [LICENSE](LICENSE).

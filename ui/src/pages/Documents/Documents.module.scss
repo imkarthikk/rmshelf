@@ -251,7 +251,8 @@ $cols: 40px minmax(0, 1fr) 112px 188px 80px;
 .pageSlot {
   flex: none; background: #fff; border-radius: 2px; overflow: hidden;
   box-shadow: 0 0 0 1px var(--line-soft), 0 1px 2px rgba(5, 5, 5, .06), 0 12px 40px rgba(5, 5, 5, .10);
-  canvas { display: block; }
+  /* beats the global canvas rule (App.scss, made for screen share) so the page fills its paper */
+  canvas { display: block; width: 100% !important; height: auto !important; max-height: none; margin: 0; }
 }
 .pageSkeleton { width: min(560px, 70%); aspect-ratio: 3 / 4; border-radius: 2px; background: var(--wash-2); animation: pulse 1.4s ease-in-out infinite; }
 .epubWrap { display: flex; justify-content: center; height: 100%; padding: 24px 24px 0; @media (max-width: 560px) { padding: 12px 12px 0; } }
