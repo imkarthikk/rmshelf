@@ -263,3 +263,11 @@ $cols: 40px minmax(0, 1fr) 112px 188px 80px;
 }
 @media (prefers-reduced-motion: reduce) { .pageSkeleton, .epub[data-loading] { animation: none; } }
 .noPreview { margin-top: 10vh; }
+
+/* ---------- keyboard shortcuts sheet ---------- */
+.keys {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 10px; margin: 0;
+  font-size: 13px;
+  dt { font-weight: 400; color: var(--foreground); }
+  dd { display: flex; gap: 4px; justify-content: flex-end; margin: 0; }
+}

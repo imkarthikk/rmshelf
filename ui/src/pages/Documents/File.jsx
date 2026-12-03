@@ -7,6 +7,7 @@ import { FileX } from "lucide-react";
 import apiservice from "../../services/api.service";
 import constants from "../../common/constants";
 import FileTypeIcon from "../../components/FileTypeIcon";
+import { ownsKeys } from "./FileList";
 import { Button, EmptyState } from "../../components/ui";
 import s from "./Documents.module.scss";
 
@@ -84,7 +85,7 @@ export default function FileView({ file, parent, onOpen }) {
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.target.closest("input, textarea, [contenteditable]")) return;
+      if (ownsKeys(e)) return;
       if (e.key === "ArrowLeft") goTo(page - 1);
       if (e.key === "ArrowRight") goTo(page + 1);
       if (e.key === "Escape" && parent) onOpen(parent.id);

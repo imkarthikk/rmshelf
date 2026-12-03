@@ -251,7 +251,7 @@ async fn stats(State(st): State<St>, w: WebUser) -> R {
     let all = docs(&st, &w.uid).await?;
     let live = all.iter().filter(|d| !d.deleted && d.parent != "trash");
     let folders = live.clone().filter(|d| d.folder).count();
-    Ok(Json(json!({
+    let mut v = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "uptimeSeconds": st.started.elapsed().as_secs(),
         "devices": st.db.device_count(&w.uid).map_err(e500)?,
@@ -260,8 +260,61 @@ async fn stats(State(st): State<St>, w: WebUser) -> R {
         "blobCount": count,
         "documents": live.count() - folders,
         "folders": folders,
-    }))
-    .into_response())
+    });
+    if w.is_admin {
+        let c = st.db.c();
+        let mut q = c
+            .prepare("SELECT description, created FROM devices WHERE user_id = ?1 ORDER BY created")
+            .map_err(e500)?;
+        let tablets = q
+            .query_map([&w.uid], |r| {
+                Ok(json!({"description": r.get::<_, String>(0)?, "created": r.get::<_, String>(1)?}))
+            })
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            .map_err(e500)?;
+        let last: Option<String> = c
+            .query_row(
+                "SELECT last_activity FROM sync_stats WHERE user_id = ?1",
+                [&w.uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(e500)?
+            .flatten();
+        v["tablets"] = json!(tablets);
+        v["lastTabletActivity"] = json!(last);
+        v["foldersBytes"] = json!(folder_bytes(&all));
+    }
+    Ok(Json(v).into_response())
+}
+
+/// Live document bytes per top-level folder, largest first. `name: null` = files at the root.
+fn folder_bytes(all: &[DocInfo]) -> Vec<Value> {
+    let by_id: HashMap<&str, &DocInfo> = all.iter().map(|d| (d.id.as_str(), d)).collect();
+    let mut sums: HashMap<&str, (Option<&str>, u64)> = HashMap::new();
+    for d in all.iter().filter(|d| !d.folder && !d.deleted) {
+        let mut top = d;
+        // capped walk: a parent cycle in tablet metadata must not hang the request
+        for _ in 0..64 {
+            match by_id.get(top.parent.as_str()) {
+                Some(p) => top = p,
+                None => break,
+            }
+        }
+        if top.parent == "trash" || top.deleted {
+            continue;
+        }
+        let (id, name) = match top.folder {
+            true => (top.id.as_str(), Some(top.name.as_str())),
+            false => ("", None),
+        };
+        sums.entry(id).or_insert((name, 0)).1 += d.size;
+    }
+    let mut out: Vec<_> = sums.into_values().collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.into_iter()
+        .map(|(name, bytes)| json!({"name": name, "bytes": bytes}))
+        .collect()
 }
 
 /// Live import progress from the `sync_stats` counters (blobs::SYNC_STATS). The doc count is
@@ -405,13 +458,11 @@ async fn download(
     {
         return ok(read(f).await?);
     }
-    // Notebook: render the pen strokes of each page. The PDF is cached by the document's index
-    // hash (it changes on every edit), because a 100-page notebook is 100+ blob reads from S3.
-    let cache = st
-        .cfg
-        .datadir
-        .join("export-cache")
-        .join(format!("{}.pdf", e.hash));
+    // Notebook: render each page. The PDF is cached by the document's index hash (it changes on
+    // every edit) and the renderer version, because a 100-page notebook is 100+ blob reads from S3.
+    let suffix = format!(".v{}.pdf", notebook::RENDER_VERSION);
+    let dir = st.cfg.datadir.join("export-cache");
+    let cache = dir.join(format!("{}{suffix}", e.hash));
     if let Ok(b) = tokio::fs::read(&cache).await {
         return ok(b.into());
     }
@@ -423,21 +474,24 @@ async fn download(
     if ids.is_empty() {
         return Err(err_json(500, "export failed: no pages in this document"));
     }
-    let wanted: Vec<Option<String>> = ids
-        .iter()
-        .map(|p| {
+    let wanted: Vec<_> = ids
+        .into_iter()
+        .map(|(p, tpl)| {
             let rm = format!("{id}/{p}.rm");
-            files.iter().find(|f| f.name == rm).map(|f| f.hash.clone())
+            (
+                files.iter().find(|f| f.name == rm).map(|f| f.hash.clone()),
+                tpl,
+            )
         })
         .collect();
     let (stref, uid) = (&st, &w.uid);
     let pages = futures::stream::iter(wanted)
-        .map(|h| async move {
+        .map(|(h, tpl)| async move {
             match h {
                 Some(h) => blobs::read(stref, uid, &h)
                     .await
-                    .map(|b| notebook::strokes(&b)),
-                None => Ok(None),
+                    .map(|b| (notebook::page(&b), tpl)),
+                None => Ok((None, tpl)),
             }
         })
         .buffered(16)
@@ -446,10 +500,18 @@ async fn download(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     let pdf = notebook::pdf(&pages);
-    if tokio::fs::create_dir_all(cache.parent().unwrap())
-        .await
-        .is_ok()
-    {
+    if tokio::fs::create_dir_all(&dir).await.is_ok() {
+        // First write since start: drop PDFs from other renderer versions.
+        static PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !PRUNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(mut d) = tokio::fs::read_dir(&dir).await {
+                while let Ok(Some(f)) = d.next_entry().await {
+                    if !f.file_name().to_string_lossy().ends_with(&suffix) {
+                        let _ = tokio::fs::remove_file(f.path()).await;
+                    }
+                }
+            }
+        }
         let _ = tokio::fs::write(&cache, &pdf).await;
     }
     ok(pdf.into())

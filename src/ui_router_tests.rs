@@ -1098,3 +1098,55 @@ async fn sync_progress_shape_auth_activity_window_docs_and_isolation() {
     u.st.db.cas_root("b@x", 0, "h").unwrap();
     assert_eq!(u.req("GET", path, &b, "").await.json()["active"], true);
 }
+
+#[tokio::test]
+async fn stats_adds_tablets_activity_and_folder_bytes_for_admins_only() {
+    let u = ui();
+    u.register("a@x", "p").await;
+    u.register("b@x", "p").await;
+    let (a, b) = (u.session("a@x", "p").await, u.session("b@x", "p").await);
+    let base = set(&[
+        "version",
+        "uptimeSeconds",
+        "devices",
+        "lastSync",
+        "storageBytes",
+        "blobCount",
+        "documents",
+        "folders",
+    ]);
+    u.st.db.add_device("a@x", "d1", "reMarkable 2").unwrap();
+    let f = u
+        .req(
+            "POST",
+            "/ui/api/folders",
+            &a,
+            r#"{"name":"Books","parentId":""}"#,
+        )
+        .await
+        .json();
+    let fid = f["id"].as_str().unwrap();
+    u.upload(&a, fid, &[("Dune.pdf", b"%PDF-1.4 dune")]).await;
+    u.upload(&a, "root", &[("Loose.pdf", b"%PDF-1.4 x")]).await;
+    let r = u.upload(&a, "root", &[("Old.epub", b"PK epub")]).await;
+    let eid = r.json()[0]["id"].as_str().unwrap().to_string();
+    let mv = json!({"documentId": eid, "name": "", "parentId": "trash"}).to_string();
+    u.req("PUT", "/ui/api/documents", &a, &mv).await;
+
+    let v = u.req("GET", "/ui/api/stats", &a, "").await.json();
+    let mut want = base.clone();
+    want.extend(["tablets", "lastTabletActivity", "foldersBytes"]);
+    assert_eq!(keys(&v), want);
+    assert_eq!(v["devices"], 1, "the count keeps its old meaning");
+    assert_eq!(v["tablets"][0]["description"], "reMarkable 2");
+    assert!(v["tablets"][0]["created"].as_str().unwrap().ends_with('Z'));
+    assert!(v["lastTabletActivity"].as_str().is_some());
+    // two buckets (Books, root), trash excluded
+    let fb = v["foldersBytes"].as_array().unwrap();
+    let names: BTreeSet<_> = fb.iter().map(|x| x["name"].as_str()).collect();
+    assert_eq!(names, BTreeSet::from([Some("Books"), None]));
+    assert!(fb.iter().all(|x| x["bytes"].as_u64().unwrap() > 0));
+
+    let n = u.req("GET", "/ui/api/stats", &b, "").await.json();
+    assert_eq!(keys(&n), base, "non-admins keep the old shape");
+}

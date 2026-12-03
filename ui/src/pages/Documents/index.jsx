@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useHistory, useLocation } from "react-router-dom";
-import { toast } from "react-toastify";
+import { toast } from "../../components/ui";
 import apiservice from "../../services/api.service";
 import constants from "../../common/constants";
 import Tree from "./Tree";

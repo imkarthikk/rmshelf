@@ -55,7 +55,7 @@ function summarize(entries) {
   return { recent, files: files.length, folders, bytes, last, weeks, kinds };
 }
 
-function size(bytes) {
+export function size(bytes) {
   if (bytes >= 1e9) return [(bytes / 1e9).toFixed(1), "GB"];
   if (bytes >= 1e6) return [(bytes / 1e6).toFixed(bytes >= 1e8 ? 0 : 1), "MB"];
   return [Math.max(bytes / 1e3, bytes ? 0.1 : 0).toFixed(bytes >= 1e5 ? 0 : 1), "KB"];
@@ -84,6 +84,8 @@ function Server({ stats }) {
         <div><dt>Uptime</dt><dd>{uptime(stats.uptimeSeconds)}</dd></div>
         <div><dt>Devices paired</dt><dd>{stats.devices}</dd></div>
       </dl>
+      {/* `tablets` is admin-only, so it doubles as the admin check */}
+      {stats.tablets && <Link to="/admin/health" className={s.all}>View health</Link>}
     </section>
   );
 }

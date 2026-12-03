@@ -220,7 +220,10 @@ Used by Documents (tree, breadcrumbs, search) and Home (every stat).
 
 Default `type=pdf`. Body: the file bytes, `application/octet-stream`.
 - `pdf`: the original PDF (no annotation overlay), else a notebook rendered to a vector PDF
-  (v6 pen strokes only: no typed text, no templates). The viewer loads
+  (v6 pen strokes and highlighter, typed text as plain Helvetica with latin glyphs only, and the
+  built-in Blank/lined/grid/dots templates; no text styles, no group offsets, custom templates
+  draw blank). The PDF is cached as `export-cache/<index hash>.v<RENDER_VERSION>.pdf`, and the
+  first write after start deletes cached PDFs of other renderer versions. The viewer loads
   `/ui/api/documents/:id` directly with react-pdf.
 - `epub`: the original EPUB. The tablet's sibling `.pdf` for an EPUB is blank pages, so the
   viewer asks for this and renders it with epub.js.
@@ -268,6 +271,20 @@ Per-user server stats for the Home page.
 - `devices`: paired devices of the caller. `lastSync`: time of the last root write (RFC 3339), or `null`.
 - `storageBytes`/`blobCount`: sum and count of the caller's blob files.
 - `documents`/`folders`: visible items (not deleted, not in trash).
+
+Admins only (Admin > Health), three more keys. Non-admins get exactly the keys above.
+
+```json
+{"tablets":[{"description":"reMarkable 2","created":"2026-12-03T10:00:00Z"}],
+ "lastTabletActivity":"2026-12-03T10:00:00.123Z",
+ "foldersBytes":[{"name":"Books","bytes":84213},{"name":null,"bytes":1200}]}
+```
+
+- `tablets`: the caller's paired devices, oldest first. There is no last-seen column.
+- `lastTabletActivity`: `sync_stats.last_activity` (last blob or root write), or `null`.
+  Web uploads also stamp it.
+- `foldersBytes`: live document bytes per top-level folder, largest first. `name: null` = files
+  at the library root. Trash is excluded.
 
 ### GET /sync/progress — rmshelf extension (live import progress)
 

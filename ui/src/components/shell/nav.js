@@ -1,4 +1,4 @@
-import { Activity, Folder, HardDrive, House, Plug, ScreenShare, Settings, TabletSmartphone, User, Users } from "lucide-react";
+import { Activity, Folder, HardDrive, HeartPulse, House, Plug, ScreenShare, Settings, TabletSmartphone, User, Users } from "lucide-react";
 
 export const HELP_URL = "https://github.com/imkarthikk/rmshelf";
 
@@ -12,6 +12,7 @@ export const MAIN = [
 export const ADMIN = [
   { to: "/admin", label: "Members", icon: Users, exact: true },
   { to: "/admin/activity", label: "Activity", icon: Activity },
+  { to: "/admin/health", label: "Health", icon: HeartPulse },
 ];
 
 export const SETTINGS = [
@@ -30,6 +31,7 @@ const TITLES = [
   ["/settings/storage", "Storage"],
   ["/settings", "Settings"],
   ["/admin/activity", "Activity"],
+  ["/admin/health", "Health"],
   ["/admin", "Members"],
   ["/documents", "Files"],
   ["/pair", "Pair a tablet"],

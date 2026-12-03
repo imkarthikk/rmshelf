@@ -1,15 +1,35 @@
 //! Notebook pages (`.rm` v6, firmware 3.x) -> vector PDF for the web viewer and "Download PDF".
-//! shortcut: pen strokes only (no typed text, no templates, no layer/anchor offsets, no PDF/EPUB
-//! annotation overlay); upgrade to a full scene tree when those are needed.
+//! Draws pen strokes, typed text (plain Helvetica, WinAnsi only) and built-in templates.
+//! shortcut: no group/layer/anchor offsets, no text styles (bold, headings, bullets), approximate
+//! word wrap, custom templates draw blank, no PDF/EPUB annotation overlay; upgrade to a full scene
+//! tree when those are needed.
 
 use flate2::{write::ZlibEncoder, Compression};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
+
+/// Bump on every change to the PDF output: the export cache file name carries it.
+pub const RENDER_VERSION: u32 = 2;
 
 const HEADER: &[u8] = b"reMarkable .lines file, version=6";
 const HEADER_LEN: usize = 43;
 const W: f32 = 1404.0; // device px
 const H: f32 = 1872.0;
 const PT: f32 = 72.0 / 226.0; // device px -> pt (226 dpi)
+
+#[derive(Default)]
+pub struct Page {
+    strokes: Vec<Stroke>,
+    text: Option<Text>,
+}
+
+/// The page's typed text block: position and width in device px, text in reading order.
+struct Text {
+    x: f32,
+    y: f32,
+    w: f32,
+    s: String,
+}
 
 pub struct Stroke {
     tool: u32,
@@ -59,6 +79,20 @@ impl Rd<'_> {
         }
         v
     }
+    /// A tagged CRDT id: part1 byte, part2 varint.
+    fn id(&mut self) -> (u16, u64) {
+        self.var();
+        (u16::from(self.u8()), self.var())
+    }
+    /// Opens subblock `idx`; returns its end.
+    fn sub(&mut self, idx: u64) -> Option<usize> {
+        if self.bad || self.pos >= self.b.len() || self.peek() != (idx, 0xc) {
+            return None;
+        }
+        self.var();
+        let n = self.u32() as usize;
+        Some(self.pos + n)
+    }
     fn peek(&mut self) -> (u64, u64) {
         let p = self.pos;
         let t = self.var();
@@ -86,8 +120,8 @@ impl Rd<'_> {
     }
 }
 
-/// Pen strokes of one v6 page, or None if it is not a v6 file.
-pub fn strokes(b: &[u8]) -> Option<Vec<Stroke>> {
+/// Strokes and typed text of one v6 page, or None if it is not a v6 file.
+pub fn page(b: &[u8]) -> Option<Page> {
     if !b.starts_with(HEADER) || b.len() < HEADER_LEN {
         return None;
     }
@@ -96,7 +130,7 @@ pub fn strokes(b: &[u8]) -> Option<Vec<Stroke>> {
         pos: HEADER_LEN,
         bad: false,
     };
-    let mut out = vec![];
+    let mut out = Page::default();
     while r.pos + 8 <= b.len() {
         let size = r.u32() as usize;
         r.take(2); // unknown, min version
@@ -105,9 +139,13 @@ pub fn strokes(b: &[u8]) -> Option<Vec<Stroke>> {
         if end > b.len() {
             break;
         }
-        if kind == 5 {
-            r.b = &b[..end]; // a stroke never reads past its block
-            out.extend(line(&mut r, version));
+        if kind == 5 || kind == 7 {
+            r.b = &b[..end]; // an item never reads past its block
+            if kind == 5 {
+                out.strokes.extend(line(&mut r, version));
+            } else {
+                out.text = root_text(&mut r).filter(|_| !r.bad); // undecodable: no text
+            }
             r.b = b;
             r.bad = false;
         }
@@ -177,6 +215,178 @@ fn line(r: &mut Rd, version: u8) -> Option<Stroke> {
     })
 }
 
+/// RootTextBlock (layout as in rmscene): block id, CRDT text items, formats, position, width.
+fn root_text(r: &mut Rd) -> Option<Text> {
+    r.skip();
+    let all = r.sub(2)?;
+    r.sub(1)?;
+    r.sub(1)?;
+    type K = (u16, u64);
+    let (start, end): (K, K) = ((256, 0), (257, 0)); // 0:0 is the sequence start or end
+    let side = |k: K, m: K| if k == (0, 0) { m } else { k };
+    // One entry per character (rmscene expand_text_item); None = deleted or a format marker.
+    let mut chars: HashMap<K, Option<char>> = HashMap::new();
+    let mut edges = HashSet::new();
+    for _ in 0..r.var() {
+        let e = r.sub(0)?;
+        let (mut id, mut left, right) = (r.id(), r.id(), r.id());
+        r.var();
+        let del = r.u32() as usize;
+        let mut s: Vec<Option<char>> = vec![None; del.max(1)];
+        if del == 0 && r.pos < e && r.peek() == (6, 0xc) {
+            r.var();
+            r.u32();
+            let n = r.var() as usize;
+            r.u8(); // is ascii
+            let t: Vec<_> = String::from_utf8_lossy(r.take(n))
+                .chars()
+                .map(Some)
+                .collect();
+            if !t.is_empty() {
+                s = t;
+            }
+        }
+        if r.bad {
+            return None;
+        }
+        r.pos = e;
+        for (i, c) in s.iter().enumerate() {
+            let next = if i + 1 == s.len() {
+                right
+            } else {
+                (id.0, id.1 + 1)
+            };
+            chars.insert(id, *c);
+            edges.insert((side(left, start), id)); // after its left neighbour
+            edges.insert((id, side(next, end))); // before its right neighbour
+            (left, id) = (id, (id.0, id.1 + 1));
+        }
+    }
+    // Topological sort in waves, ties by id (rmscene toposort_items).
+    let mut succ: HashMap<K, Vec<K>> = HashMap::new();
+    let mut deg: HashMap<K, usize> = HashMap::new();
+    for &(a, b) in &edges {
+        succ.entry(a).or_default().push(b);
+        *deg.entry(b).or_default() += 1;
+        deg.entry(a).or_default();
+    }
+    let mut wave: Vec<K> = deg.iter().filter(|e| *e.1 == 0).map(|e| *e.0).collect();
+    let (mut s, mut seen) = (String::new(), 0);
+    while !wave.is_empty() {
+        wave.sort();
+        let mut next = vec![];
+        for k in wave {
+            if let Some(c) = chars.get(&k) {
+                seen += 1;
+                s.extend(*c);
+            }
+            for n in succ.get(&k).into_iter().flatten() {
+                let d = deg.get_mut(n)?;
+                *d -= 1;
+                if *d == 0 {
+                    next.push(*n);
+                }
+            }
+        }
+        wave = next;
+    }
+    if seen != chars.len() {
+        return None; // cycle: the order is unknown
+    }
+    r.pos = all;
+    let pos = r.sub(3)?;
+    let f64 = |r: &mut Rd| f64::from_bits(u64::from(r.u32()) | u64::from(r.u32()) << 32);
+    let (x, y) = (f64(r), f64(r));
+    r.pos = pos;
+    r.var();
+    let w = r.f32();
+    Some(Text {
+        x: x as f32 + W / 2.0,
+        y: y as f32,
+        w,
+        s,
+    })
+}
+
+const FS: f32 = 36.0; // typed text size and line pitch, device px (measured on a tablet thumbnail)
+const LH: f32 = 88.0;
+
+/// Word-wrapped lines; shortcut: assumes an average Helvetica glyph of half the font size.
+fn wrap(t: &Text) -> Vec<String> {
+    let max = ((t.w / (FS * 0.5)) as usize).max(1);
+    let mut out = vec![];
+    for para in t.s.split('\n') {
+        let mut l = String::new();
+        for word in para.split(' ') {
+            if !l.is_empty() && l.chars().count() + 1 + word.chars().count() > max {
+                out.push(std::mem::take(&mut l));
+            } else if !l.is_empty() {
+                l.push(' ');
+            }
+            l += word;
+        }
+        out.push(l);
+    }
+    out
+}
+
+/// A PDF string literal in WinAnsiEncoding; glyphs outside it are dropped.
+fn pdf_str(s: &str) -> String {
+    let mut o = String::from("(");
+    for c in s.chars() {
+        let b = match c {
+            '\u{2018}' => 0x91,
+            '\u{2019}' => 0x92,
+            '\u{201c}' => 0x93,
+            '\u{201d}' => 0x94,
+            '\u{2022}' => 0x95,
+            '\u{2013}' => 0x96,
+            '\u{2014}' => 0x97,
+            '\u{2026}' => 0x85,
+            ' '..='~' | '\u{a0}'..='\u{ff}' => c as u32 as u8,
+            _ => continue,
+        };
+        match b {
+            b'(' | b')' | b'\\' => o.extend(['\\', b as char]),
+            0x80.. => o += &format!("\\{b:03o}"),
+            _ => o.push(b as char),
+        }
+    }
+    o + ")"
+}
+
+/// Built-in template lines (Blank, lined, grid, dots; others blank), tiled down to `h`.
+fn template(c: &mut String, name: &str, h: f32) {
+    let (step, dots, cols) = match name {
+        n if n.contains("Dots") => (if n.contains("large") { 104.0 } else { 52.0 }, true, true),
+        n if n.contains("Grid") => (70.0, false, true),
+        n if n.contains("Line") => (70.0, false, false),
+        _ => return,
+    };
+    *c += "q 0.78 g 0.78 G 1 w ";
+    let mut y = step;
+    while y < h {
+        if dots {
+            let mut x = step;
+            while x < W {
+                *c += &format!("{x:.0} {y:.0} m {x:.0} {y:.0} l ");
+                x += step;
+            }
+        } else {
+            *c += &format!("0 {y:.0} m {W} {y:.0} l ");
+        }
+        y += step;
+    }
+    if cols && !dots {
+        let mut x = step;
+        while x < W {
+            *c += &format!("{x:.0} 0 m {x:.0} {h:.0} l ");
+            x += step;
+        }
+    }
+    *c += if dots { "4 w S Q\n" } else { "S Q\n" };
+}
+
 fn rgb(s: &Stroke) -> (f32, f32, f32) {
     if let Some(c) = s.argb.filter(|_| s.color == 9) {
         let f = |sh: u32| ((c >> sh) & 0xff) as f32 / 255.0;
@@ -197,19 +407,40 @@ fn rgb(s: &Stroke) -> (f32, f32, f32) {
     (f(16), f(8), f(0))
 }
 
-/// One PDF page per entry; `None` is a page that was never written on.
-pub fn pdf(pages: &[Option<Vec<Stroke>>]) -> Vec<u8> {
-    let mut objs: Vec<Vec<u8>> = vec![vec![], vec![], b"<</Type/ExtGState/CA 0.35>>".to_vec()];
+/// One PDF page per entry, with its template name; `None` is a page that was never written on.
+pub fn pdf(pages: &[(Option<Page>, String)]) -> Vec<u8> {
+    let mut objs: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![],
+        b"<</Type/ExtGState/CA 0.35>>".to_vec(),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_vec(),
+    ];
     let mut kids = vec![];
-    for p in pages {
-        let p = p.as_deref().unwrap_or(&[]);
-        // v6 pages scroll down: grow the page to the lowest stroke
+    let blank = Page::default();
+    for (p, tpl) in pages {
+        let p = p.as_ref().unwrap_or(&blank);
+        let lines = p.text.as_ref().map(wrap).unwrap_or_default();
+        // v6 pages scroll down: grow the page to the lowest stroke or text line
         let h = p
+            .strokes
             .iter()
             .flat_map(|s| s.pts.iter().map(|q| q.1 + s.width))
+            .chain(p.text.iter().map(|t| t.y + lines.len() as f32 * LH))
             .fold(H, f32::max);
         let mut c = format!("{PT} 0 0 {} 0 {} cm 1 J 1 j\n", -PT, h * PT);
-        for s in p {
+        template(&mut c, tpl, h);
+        if let Some(t) = &p.text {
+            c += &format!(
+                "BT 0 g /F1 {FS} Tf {LH} TL 1 0 0 -1 {:.1} {:.1} Tm ",
+                t.x, t.y
+            );
+            for l in &lines {
+                c += &pdf_str(l);
+                c += "'\n"; // next line, then show
+            }
+            c += "ET\n";
+        }
+        for s in &p.strokes {
             if s.tool == 8 {
                 continue; // eraser area: the tablet already removed what it covered
             }
@@ -236,7 +467,7 @@ pub fn pdf(pages: &[Option<Vec<Stroke>>]) -> Vec<u8> {
         objs.push(stream);
         objs.push(
             format!(
-                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 {:.1} {:.1}]/Contents {n} 0 R/Resources<</ExtGState<</A 3 0 R>>>>>>",
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 {:.1} {:.1}]/Contents {n} 0 R/Resources<</ExtGState<</A 3 0 R>>/Font<</F1 4 0 R>>>>>>",
                 W * PT,
                 h * PT
             )
@@ -271,8 +502,9 @@ pub fn pdf(pages: &[Option<Vec<Stroke>>]) -> Vec<u8> {
     out
 }
 
-/// Visible page ids in order, from a `.content` file (firmware 3.x `cPages`, else the old `pages`).
-pub fn page_ids(content: &[u8]) -> Vec<String> {
+/// Visible (page id, template name) in order, from a `.content` file (firmware 3.x `cPages`, else
+/// the old `pages`, whose templates live elsewhere and draw blank).
+pub fn page_ids(content: &[u8]) -> Vec<(String, String)> {
     let v: serde_json::Value = serde_json::from_slice(content).unwrap_or_default();
     let s = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
     if let Some(ps) = v["cPages"]["pages"].as_array() {
@@ -281,11 +513,14 @@ pub fn page_ids(content: &[u8]) -> Vec<String> {
             .filter(|p| p["deleted"]["value"].as_i64().unwrap_or(0) == 0)
             .collect();
         ps.sort_by_key(|p| s(&p["idx"]["value"]));
-        return ps.iter().map(|p| s(&p["id"])).collect();
+        return ps
+            .iter()
+            .map(|p| (s(&p["id"]), s(&p["template"]["value"])))
+            .collect();
     }
     v["pages"]
         .as_array()
-        .map(|a| a.iter().map(s).collect())
+        .map(|a| a.iter().map(|p| (s(p), String::new())).collect())
         .unwrap_or_default()
 }
 
@@ -293,8 +528,66 @@ pub fn page_ids(content: &[u8]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    fn sb(b: &mut Vec<u8>, idx: u8, body: &[u8]) {
+        b.push(idx << 4 | 0xc);
+        b.extend((body.len() as u32).to_le_bytes());
+        b.extend(body);
+    }
+
+    fn file(blocks: &[(u8, Vec<u8>)]) -> Vec<u8> {
+        let mut f = HEADER.to_vec();
+        f.resize(HEADER_LEN, b' ');
+        for (kind, blk) in blocks {
+            f.extend((blk.len() as u32).to_le_bytes());
+            f.extend([0, 2, 2, *kind]);
+            f.extend(blk);
+        }
+        f
+    }
+
+    /// A RootText block whose CRDT items are stored out of reading order, one deleted.
+    fn text() -> Vec<u8> {
+        let id = |b: &mut Vec<u8>, i: u8, p2: u8| b.extend([i << 4 | 0xf, 1, p2]);
+        let item = |me: u8, left: u8, right: u8, del: u32, s: &str| {
+            let mut v = vec![];
+            id(&mut v, 2, me);
+            for (i, x) in [(3, left), (4, right)] {
+                v.extend([i << 4 | 0xf, u8::from(x > 0), x]);
+            }
+            v.push(5 << 4 | 4);
+            v.extend(del.to_le_bytes());
+            if !s.is_empty() {
+                let mut t = vec![s.len() as u8, 1];
+                t.extend(s.bytes());
+                sb(&mut v, 6, &t);
+            }
+            let mut o = vec![];
+            sb(&mut o, 0, &v);
+            o
+        };
+        let mut items = vec![4];
+        items.extend(item(10, 7, 0, 0, "lo"));
+        items.extend(item(20, 11, 0, 1, ""));
+        items.extend(item(21, 20, 0, 0, " (\u{e9}\u{4e2d})"));
+        items.extend(item(5, 0, 0, 0, "Hel"));
+        let (mut a, mut b, mut c) = (vec![], vec![], vec![]);
+        sb(&mut a, 1, &items);
+        sb(&mut b, 1, &a);
+        let mut fmt = vec![];
+        sb(&mut fmt, 1, &[0]);
+        sb(&mut b, 2, &fmt);
+        id(&mut c, 1, 0);
+        sb(&mut c, 2, &b);
+        let mut pos = (-468f64).to_le_bytes().to_vec();
+        pos.extend(234f64.to_le_bytes());
+        sb(&mut c, 3, &pos);
+        c.push(4 << 4 | 4);
+        c.extend(936f32.to_le_bytes());
+        file(&[(7, c)])
+    }
+
     /// One fineliner stroke with two points, built like the tablet writes it.
-    fn page() -> Vec<u8> {
+    fn v6() -> Vec<u8> {
         let id = |b: &mut Vec<u8>, i: u8| b.extend([i << 4 | 0xf, 0, 1]);
         let mut pts = vec![];
         for x in [-702f32, 100.0] {
@@ -325,30 +618,68 @@ mod tests {
         blk.push(6 << 4 | 0xc);
         blk.extend((item.len() as u32).to_le_bytes());
         blk.extend(&item);
-        let mut f = HEADER.to_vec();
-        f.resize(HEADER_LEN, b' ');
-        f.extend((blk.len() as u32).to_le_bytes());
-        f.extend([0, 2, 2, 5]);
-        f.extend(blk);
-        f
+        file(&[(5, blk)])
     }
 
     #[test]
     fn reads_a_v6_stroke_and_writes_a_pdf() {
-        let s = strokes(&page()).unwrap();
+        let p = page(&v6()).unwrap();
+        let s = &p.strokes;
         assert_eq!(s.len(), 1);
         assert_eq!((s[0].tool, s[0].width, s[0].pts[0]), (17, 2.0, (0.0, 50.0)));
-        assert!(strokes(b"reMarkable .lines file, version=5          ").is_none());
-        let p = pdf(&[Some(s), None]);
+        assert!(page(b"reMarkable .lines file, version=5          ").is_none());
+        let p = pdf(&[(Some(p), "P Grid medium".into()), (None, "Blank".into())]);
         let t = String::from_utf8_lossy(&p);
         assert!(t.starts_with("%PDF-1.4") && t.ends_with("%%EOF\n"));
         assert!(t.contains("/Count 2"));
     }
 
     #[test]
+    fn orders_crdt_text_and_drops_deleted() {
+        let t = page(&text()).unwrap().text.unwrap();
+        assert_eq!(t.s, "Hello (\u{e9}\u{4e2d})");
+        assert_eq!((t.x, t.y, t.w), (234.0, 234.0, 936.0));
+        assert_eq!(pdf_str(&t.s), "(Hello \\(\\351\\))");
+        let lines = wrap(&Text {
+            s: "aaaa bbbb cc\nd".into(),
+            w: FS * 0.5 * 9.0,
+            ..t
+        });
+        assert_eq!(lines, ["aaaa bbbb", "cc", "d"]);
+        // a truncated block keeps the strokes and drops the text
+        let mut f = text();
+        f.truncate(f.len() - 30);
+        let n = f.len() - HEADER_LEN - 8;
+        f[HEADER_LEN..HEADER_LEN + 4].copy_from_slice(&(n as u32).to_le_bytes());
+        assert!(page(&f).unwrap().text.is_none());
+    }
+
+    #[test]
+    fn draws_built_in_templates() {
+        let draw = |n: &str| {
+            let mut c = String::new();
+            template(&mut c, n, H * 2.0);
+            c
+        };
+        assert!(draw("Blank").is_empty() && draw("abc:p").is_empty());
+        assert_eq!(
+            draw("P Lines medium").matches(" m ").count(),
+            (H * 2.0 / 70.0) as usize
+        );
+        assert!(draw("P Dots S").contains("4 w S"));
+        assert!(
+            draw("P Grid small").matches(" m ").count()
+                > draw("P Lines medium").matches(" m ").count()
+        );
+    }
+
+    #[test]
     fn orders_pages_and_drops_deleted() {
         let c = br#"{"cPages":{"pages":[{"id":"b","idx":{"value":"bb"}},{"id":"x","idx":{"value":"ab"},"deleted":{"value":1}},{"id":"a","idx":{"value":"ba"}}]}}"#;
-        assert_eq!(page_ids(c), ["a", "b"]);
-        assert_eq!(page_ids(br#"{"pages":["p1","p2"]}"#), ["p1", "p2"]);
+        let c2 = br#"{"cPages":{"pages":[{"id":"a","idx":{"value":"a"},"template":{"value":"P Dots S"}}]}}"#;
+        let ids = |c: &[u8]| page_ids(c).into_iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(ids(c), ["a", "b"]);
+        assert_eq!(ids(br#"{"pages":["p1","p2"]}"#), ["p1", "p2"]);
+        assert_eq!(page_ids(c2)[0].1, "P Dots S");
     }
 }

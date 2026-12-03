@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Dropdown } from "react-bootstrap";
 import moment from "moment";
 import { LuArrowDown, LuArrowUp, LuDownload, LuMoreHorizontal } from "react-icons/lu";
@@ -14,6 +14,11 @@ export const dragIds = (e) => {
     return [];
   }
 };
+
+// Page shortcuts stay out of fields, menus, dialogs and the command palette (a Radix dialog).
+export const ownsKeys = (e) =>
+  !!e.target.closest?.('input:not([type="checkbox"]), textarea, select, [contenteditable], [role="dialog"], [role="menu"], .dropdown-menu') ||
+  !!document.querySelector('[role="dialog"][data-state="open"], .modal.show');
 
 export const ItemIcon = ({ item, size }) =>
   item.isFolder ? <FolderIcon size={size} shared={!!item.shared} /> : <FileTypeIcon type={item.type} size={size} />;
@@ -69,12 +74,24 @@ export default function FileList({ items, view, selected, setSelected, bar, onOp
     return [...items].sort((a, b) => !!b.isFolder - !!a.isFolder || (sort.desc ? -key(a, b) : key(a, b)));
   }, [items, sort]);
 
-  const toggle = (id) =>
+  const anchor = useRef(null);
+  const toggle = (id) => {
+    anchor.current = id;
     setSelected((p) => {
       const n = new Set(p);
       n.has(id) ? n.delete(id) : n.add(id);
       return n;
     });
+  };
+  // shift-click: add everything between the last toggled item and this one
+  const pick = (e, id) => {
+    const a = sorted.findIndex((i) => i.id === anchor.current);
+    if (!e.shiftKey || a < 0) return toggle(id);
+    const b = sorted.findIndex((i) => i.id === id);
+    anchor.current = id;
+    const span = sorted.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id);
+    setSelected((p) => new Set([...p, ...span]));
+  };
   const all = items.length > 0 && selected.size === items.length;
 
   const sortBtn = (by, label) => (
@@ -92,7 +109,8 @@ export default function FileList({ items, view, selected, setSelected, bar, onOp
   const itemProps = (it) => ({
     tabIndex: 0,
     draggable: true,
-    onClick: () => onOpen(it),
+    "data-id": it.id,
+    onClick: (e) => (e.shiftKey ? pick(e, it.id) : onOpen(it)),
     onKeyDown: (e) => {
       if (e.target !== e.currentTarget) return;
       if (e.key === "Enter") onOpen(it);
@@ -152,8 +170,8 @@ export default function FileList({ items, view, selected, setSelected, bar, onOp
         {header}
         {sorted.map((it) => (
           <div key={it.id} role="row" aria-selected={selected.has(it.id)} className={cls(s.row, it)} {...itemProps(it)}>
-            <div className={s.checkCell} onClick={(e) => { e.stopPropagation(); toggle(it.id); }}>
-              <Check label={`Select ${it.name}`} checked={selected.has(it.id)} onChange={() => toggle(it.id)} />
+            <div className={s.checkCell} onClick={(e) => { e.stopPropagation(); pick(e, it.id); }}>
+              <Check label={`Select ${it.name}`} checked={selected.has(it.id)} onChange={(e) => pick(e.nativeEvent, it.id)} />
             </div>
             <div className={s.colName}>
               <ItemIcon item={it} size={32} />
@@ -186,8 +204,8 @@ export default function FileList({ items, view, selected, setSelected, bar, onOp
           <div key={it.id} role="listitem" aria-selected={selected.has(it.id)} className={cls(s.tile, it)} {...itemProps(it)}>
             <div className={s.thumb}>
               <ItemIcon item={it} size={large ? 112 : 72} />
-              <span className={s.tileCheck} onClick={(e) => { e.stopPropagation(); toggle(it.id); }}>
-                <Check label={`Select ${it.name}`} checked={selected.has(it.id)} onChange={() => toggle(it.id)} />
+              <span className={s.tileCheck} onClick={(e) => { e.stopPropagation(); pick(e, it.id); }}>
+                <Check label={`Select ${it.name}`} checked={selected.has(it.id)} onChange={(e) => pick(e.nativeEvent, it.id)} />
               </span>
               <RowMenu item={it} onAction={onAction} className={s.tileMenu} />
             </div>
