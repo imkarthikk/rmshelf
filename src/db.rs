@@ -1,0 +1,202 @@
+use crate::util::now_rfc3339;
+use rusqlite::{params, Connection, OptionalExtension, Result};
+use std::sync::{Mutex, MutexGuard};
+
+/// One connection behind a mutex: every call is serialized, which also makes root CAS atomic.
+pub struct Db(Mutex<Connection>);
+
+pub struct User {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+    pub nickname: String,
+    pub password: String,
+    pub is_admin: bool,
+    pub created: String,
+}
+
+const SCHEMA: &str = "
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+  nickname TEXT NOT NULL DEFAULT '', password TEXT NOT NULL, is_admin INTEGER NOT NULL, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS devices(user_id TEXT NOT NULL, device_id TEXT NOT NULL, description TEXT NOT NULL,
+  created TEXT NOT NULL, PRIMARY KEY(user_id, device_id));
+CREATE TABLE IF NOT EXISTS codes(code TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS roots(user_id TEXT PRIMARY KEY, hash TEXT NOT NULL, generation INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS root_history(user_id TEXT NOT NULL, generation INTEGER NOT NULL, hash TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at TEXT NOT NULL, user TEXT NOT NULL, ip TEXT NOT NULL,
+  event TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS integrations(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL,
+  provider TEXT NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS migrations(id TEXT PRIMARY KEY, state TEXT NOT NULL, started_by TEXT NOT NULL,
+  route TEXT NOT NULL, from_place TEXT NOT NULL, to_place TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
+  done INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, error TEXT, started_at TEXT NOT NULL,
+  finished_at TEXT);
+";
+
+fn row_user(r: &rusqlite::Row) -> Result<User> {
+    Ok(User {
+        id: r.get(0)?,
+        email: r.get(1)?,
+        name: r.get(2)?,
+        nickname: r.get(3)?,
+        password: r.get(4)?,
+        is_admin: r.get(5)?,
+        created: r.get(6)?,
+    })
+}
+const USER_COLS: &str = "id, email, name, nickname, password, is_admin, created";
+
+impl Db {
+    pub fn open(path: &str) -> Db {
+        let c = Connection::open(path).expect("cannot open database");
+        c.execute_batch(SCHEMA).expect("cannot create schema");
+        crate::totp::migrate(&c);
+        Db(Mutex::new(c))
+    }
+
+    pub fn c(&self) -> MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `None` when the user exists. The first user becomes admin.
+    pub fn create_user(&self, email: &str, pw_hash: &str) -> Result<Option<bool>> {
+        let c = self.c();
+        let admin: bool = c.query_row("SELECT COUNT(*) = 0 FROM users", [], |r| r.get(0))?;
+        let n = c.execute(
+            "INSERT OR IGNORE INTO users(id, email, password, is_admin, created) VALUES (?1, ?1, ?2, ?3, ?4)",
+            params![email, pw_hash, admin, now_rfc3339()],
+        )?;
+        Ok((n == 1).then_some(admin))
+    }
+
+    pub fn user(&self, id: &str) -> Result<Option<User>> {
+        self.c()
+            .query_row(
+                &format!("SELECT {USER_COLS} FROM users WHERE id = ?1"),
+                [id],
+                row_user,
+            )
+            .optional()
+    }
+
+    pub fn users(&self) -> Result<Vec<User>> {
+        let c = self.c();
+        let mut s = c.prepare(&format!("SELECT {USER_COLS} FROM users ORDER BY created"))?;
+        let v = s.query_map([], row_user)?.collect();
+        v
+    }
+
+    pub fn set_password(&self, id: &str, pw_hash: &str) -> Result<()> {
+        self.c().execute(
+            "UPDATE users SET password = ?2 WHERE id = ?1",
+            params![id, pw_hash],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_device(&self, uid: &str, dev: &str, desc: &str) -> Result<()> {
+        self.c().execute(
+            "INSERT OR REPLACE INTO devices(user_id, device_id, description, created) VALUES (?1, ?2, ?3, ?4)",
+            params![uid, dev, desc, now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn del_device(&self, uid: &str, dev: &str) -> Result<()> {
+        self.c().execute(
+            "DELETE FROM devices WHERE user_id = ?1 AND device_id = ?2",
+            params![uid, dev],
+        )?;
+        Ok(())
+    }
+
+    pub fn device_count(&self, uid: &str) -> Result<i64> {
+        self.c().query_row(
+            "SELECT COUNT(*) FROM devices WHERE user_id = ?1",
+            [uid],
+            |r| r.get(0),
+        )
+    }
+
+    /// Time of the last root write.
+    pub fn last_sync(&self, uid: &str) -> Result<Option<String>> {
+        self.c().query_row(
+            "SELECT MAX(at) FROM root_history WHERE user_id = ?1",
+            [uid],
+            |r| r.get(0),
+        )
+    }
+
+    /// Current root `(hash, generation)`.
+    pub fn root(&self, uid: &str) -> Result<Option<(String, i64)>> {
+        self.c()
+            .query_row(
+                "SELECT hash, generation FROM roots WHERE user_id = ?1",
+                [uid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Root write with expected generation `g`. `Ok(None)` = stale generation (HTTP 412).
+    pub fn cas_root(&self, uid: &str, g: i64, hash: &str) -> Result<Option<i64>> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        let cur: Option<i64> = tx
+            .query_row(
+                "SELECT generation FROM roots WHERE user_id = ?1",
+                [uid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if matches!(cur, Some(cur) if cur > 0 && cur != g) {
+            return Ok(None);
+        }
+        let new = cur.unwrap_or(0) + 1;
+        tx.execute(
+            "INSERT INTO roots(user_id, hash, generation) VALUES (?1, ?2, ?3)
+             ON CONFLICT(user_id) DO UPDATE SET hash = excluded.hash, generation = excluded.generation",
+            params![uid, hash, new],
+        )?;
+        tx.execute(
+            "INSERT INTO root_history(user_id, generation, hash, at) VALUES (?1, ?2, ?3, ?4)",
+            params![uid, new, hash, now_rfc3339()],
+        )?;
+        tx.commit()?;
+        Ok(Some(new))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_cas() {
+        let db = Db::open(":memory:");
+        assert_eq!(db.root("u").unwrap(), None);
+        assert_eq!(
+            db.cas_root("u", 7, "a").unwrap(),
+            Some(1),
+            "no root: any generation wins"
+        );
+        assert_eq!(db.cas_root("u", 1, "b").unwrap(), Some(2));
+        assert_eq!(
+            db.cas_root("u", 1, "c").unwrap(),
+            None,
+            "stale generation -> 412"
+        );
+        assert_eq!(db.root("u").unwrap(), Some(("b".into(), 2)));
+    }
+
+    #[test]
+    fn first_user_is_admin() {
+        let db = Db::open(":memory:");
+        assert_eq!(db.create_user("a@x", "h").unwrap(), Some(true));
+        assert_eq!(db.create_user("b@x", "h").unwrap(), Some(false));
+        assert_eq!(db.create_user("a@x", "h").unwrap(), None);
+    }
+}

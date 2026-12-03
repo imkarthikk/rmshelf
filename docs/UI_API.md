@@ -1,0 +1,353 @@
+# Web UI API (`/ui/api/*`)
+
+The exact contract the React app in `ui/` expects. Derived from `ui/src` and the
+the legacy server Go reference (`internal/ui/routes.go`, `handlers.go`, `viewmodel/models.go`).
+
+**MUST** = the UI breaks without it. **STUB** = return the minimal valid response shown, so
+the page renders an empty state and the console stays clean.
+
+## Serving
+
+- `ui/dist` is built with Vite `base: "/"`. Serve it at `/`: `/assets/*`, `/favicon.ico`,
+  `/robots.txt`, `/pdf.worker.js` as static files.
+- SPA fallback: any `GET` that is not a static file and does not start with `/api` or
+  `/ui/api` returns `index.html` (routes: `/documents/:id`, `/connect`, `/settings/*`,
+  `/screenshare`, `/admin`, `/login`; `/profile`, `/integrations` and `/admin/storage` redirect into `/settings`). Non-GET or API misses return 404.
+- API base is hard-coded: `ROOT_URL = "/ui/api"` (`ui/src/common/constants.js`). Same origin,
+  so no CORS.
+- Dev: `pnpm dev` (port 5173) proxies `/ui/api` to `http://localhost:3100`.
+
+## Auth
+
+- `POST /ui/api/login` sets an HttpOnly cookie (`SameSite=Strict`, `Path=/`, 24 h,
+  `Secure` when behind HTTPS) and returns the same JWT as the plain-text body.
+- The UI sends **no** `Authorization` header. It relies on the cookie. The server should also
+  accept `Authorization: Bearer <jwt>` (scripts, installer).
+- The UI decodes the JWT body (no verify) and stores it in `localStorage.currentUser`.
+  Claims it reads:
+
+  ```json
+  {
+    "UserID": "karthik@example.com",
+    "BrowserID": "uuid-v4",
+    "Email": "karthik@example.com",
+    "scopes": "sync15",
+    "Roles": ["Admin"],
+    "exp": 1767225600, "iss": "rmshelf WEB", "aud": ["web"]
+  }
+  ```
+
+  `Roles[0] === "Admin"` shows the Admin nav. Non-admins get `["User"]`. `scopes` is optional
+  (`"sync15"` shows "Sync 1.5" on Profile).
+- Any authenticated endpoint returns **401** on a missing/bad token. The UI then clears
+  storage and reloads to `/login`.
+
+## Errors (MUST, all endpoints)
+
+Every non-2xx response must carry a `Content-Type` header. `handleError` calls
+`r.headers.get("Content-Type").startsWith(...)` and throws a TypeError when the header is
+missing. Preferred body: `application/json` with `{"error": "message"}`. A `400` with
+`text/plain` is also shown as-is.
+
+## Endpoints
+
+| Method | Path | Auth | Kind |
+|---|---|---|---|
+| POST | `/login` | no | MUST |
+| GET | `/logout` | no | MUST |
+| POST | `/register` | localhost only | MUST |
+| HEAD | `/` | yes | MUST |
+| GET | `/documents` | yes | MUST |
+| GET | `/documents/:id` | yes | MUST |
+| POST | `/documents/upload` | yes | MUST |
+| PUT | `/documents` | yes | MUST |
+| DELETE | `/documents/:id` | yes | MUST |
+| POST | `/folders` | yes | MUST |
+| GET | `/newcode` | yes | MUST |
+| GET | `/stats` | yes | MUST |
+| GET | `/sync/progress` | yes | rmshelf extension |
+| POST | `/profile` | yes | MUST |
+| GET | `/passcode/resets` | yes | STUB |
+| POST | `/passcode/resets/:uuid/approve` | yes | STUB |
+| DELETE | `/passcode/resets/:uuid` | yes | STUB |
+| GET | `/integrations` | yes | MUST |
+| POST/PUT/DELETE | `/integrations[/:id]` | yes (POST/PUT admin) | MUST |
+| GET | `/integrations/root` | admin | rmshelf |
+| GET | `/screenshare/room` | yes | STUB |
+| GET | `/screenshare/offer`, `/screenshare/room/:id` | yes | STUB |
+| POST | `/screenshare/room/:id/answer` | yes | STUB |
+| DELETE | `/screenshare/room/:id` | yes | STUB |
+| GET | `/users` | admin | STUB |
+| POST/PUT | `/users` | admin | STUB |
+| GET/DELETE | `/users/:id` | admin | STUB |
+| GET | `/audit?limit=N` | admin | MUST |
+| GET/PUT | `/storage` | admin | rmshelf |
+| POST | `/storage/test` | admin | rmshelf |
+| POST | `/storage/migrate` | admin | rmshelf |
+| GET | `/storage/migration` | admin | rmshelf |
+| POST | `/storage/migration/cancel` | admin | rmshelf |
+| POST | `/restart` | admin | rmshelf |
+
+Not called by the UI (skip): `GET /profile` (Profile reads the JWT), `GET /sync`,
+`GET /documents/:id/metadata`, `/integrations/:id/explore|metadata|download/*`.
+The Home page has **no** stats endpoint. It computes every tile and the chart from
+`GET /documents`.
+
+### POST /login — MUST
+
+Request `{"email": "a@b.c", "password": "...", "code": "123456"}` (`code` optional).
+- 200: `text/plain` body = JWT, plus the auth cookie.
+- 401 `{"error":"Invalid email or password"}` on bad credentials, 400 on bad JSON.
+- 401 `{"error":"2fa_required"}` when the password is correct, the user has 2FA on, and `code`
+  is missing or wrong. `code` is a TOTP code or a recovery code. A wrong password never reveals
+  whether 2FA is on.
+
+### Storage settings (rmshelf extension, Settings > Storage)
+
+Admin only (403 `forbidden` otherwise). `PUT /storage` and `POST /storage/test` share the
+credential rate limit (`RATE_LIMIT_PER_MIN`, per IP). The secret is never returned.
+
+- `GET /storage` -> the saved config (what applies after a restart), the running one and flags:
+  ```json
+  {"backend": "s3", "source": "settings", "endpoint": "https://x.r2.cloudflarestorage.com",
+   "bucket": "rmshelf", "region": "auto", "pathStyle": true, "keyId": "AKIA...", "secretSet": true, "prefix": "",
+   "active": {"backend": "local", "source": "environment", "...": "same fields"},
+   "restartRequired": true, "supervised": true, "blobCount": 1234}
+  ```
+  `source` is `settings` once a `storage_backend` row exists in the SQLite `settings` table,
+  else `environment` (`STORAGE_BACKEND`, `S3_*`). `supervised` = running under systemd
+  (`INVOCATION_ID` set). `blobCount` = rows in the blob index (all users). `prefix` = the folder
+  in the bucket (`S3_PREFIX`, settings key `s3_prefix`), normalized to `""` or `"a/b/"`.
+- `PUT /storage` `{"backend": "local"|"s3", "endpoint", "bucket", "key", "secret", "region", "pathStyle", "prefix"}`
+  (`prefix` optional: trimmed, no leading slash, one trailing slash; `..`, `.`, empty parts or
+  control characters give 400 `S3_PREFIX "..." is not a valid folder...`)
+  validates like the environment config (plus: the endpoint starts with `http://` or `https://`),
+  saves and answers like `GET`. An empty `key` or `secret` keeps the saved value. 400
+  `{"error": "S3 needs: endpoint, secret"}` on bad input. It never moves or deletes data. Audit:
+  `storage.configured` (backend, endpoint, bucket[/prefix]).
+- `POST /storage/test` (same body) puts, reads and deletes `<prefix>users/_probe/blobs/<uuid>` in the
+  bucket, 10 s timeout, no retries. 200 `{"ok": true, "ms": 84}` or
+  `{"ok": false, "ms": 12, "error": "Access denied. Check the access key and secret.", "detail": "403 Forbidden: ..."}`
+  (`detail` has the secret and key replaced by `***`, max 300 chars). 400 when `backend` is not `s3`.
+  Audit: `storage.tested` (`ok 84 ms, <endpoint> <bucket>[/<prefix>]` or `failed, ...`).
+- `POST /storage/migrate` (same body as `PUT /storage`; an empty `key` or `secret` reuses the saved
+  one) starts a live move of every blob from the running storage to this one, with no restart.
+  Old and new storage each use their own `prefix`, so a move between two folders of one
+  bucket works. It validates, refuses the storage already in use (400 `rmshelf already keeps files there...`)
+  and runs the `/storage/test` probe first (400 `{"error": "<hint>", "detail": "<scrubbed>"}`
+  when it fails). 409 while a move runs. 202 `{"id": "<uuid>"}`. During the move, writes and
+  deletes go to the new storage first, then the old one, then the index. Each blob is copied
+  under a per-name lock and checked by size against the index. A final sweep checks every row,
+  then the target becomes the saved config (the `settings` rows) and the running backend at
+  once. Old data is never deleted. If the new storage fails (3 tries per blob), the move
+  fails and the old storage stays active; a user write is never refused because of it. A move
+  that was running when the process stopped resumes at boot (the target waits in the
+  `storage_pending` setting). Audit: `storage.migration.started`, `.finished`, `.failed`,
+  `.cancelled` (`<from> -> <to>`, counts, bytes) and `storage.switched`.
+- `GET /storage/migration` -> the latest move, 404 when there was none:
+  ```json
+  {"id": "…", "state": "copying", "total": 580, "done": 142, "bytes": 39845888,
+   "from": {"backend": "local", "path": "/var/lib/rmshelf/users"},
+   "to": {"backend": "s3", "endpoint": "https://x.r2.cloudflarestorage.com", "bucket": "rmshelf", "prefix": ""},
+   "startedAt": "2026-12-03T08:06:09Z"}
+  ```
+  `state`: `copying`, `verifying`, `done`, `failed`, `cancelled`. `error` (first line plain,
+  then the scrubbed detail) and `finishedAt` appear when they apply. Never a key or secret.
+  `GET /storage` also carries this object as `migration` (or `null`).
+- `POST /storage/migration/cancel` -> the job, now `cancelled`; the old storage stays active.
+  409 when no move runs. `/storage/migrate` and the cancel share the credential rate limit.
+- `POST /restart` -> 202, then the process exits 0 and systemd (`Restart=always`) starts it
+  again. 409 when not `supervised`. Audit: `server.restart`.
+
+### Two-factor authentication (rmshelf extension)
+
+All need a web session. Wrong codes and passwords answer **400** (never 401, which makes the UI
+sign out).
+- `GET /2fa` → `{"enabled": bool, "recoveryCodesLeft": n}`.
+- `POST /2fa/setup` → `{"secret": base32, "otpauthUri": "otpauth://totp/rmshelf:<id>?...", "qrSvg": "<svg ...>"}`.
+  Stores a pending secret. 400 when 2FA is already on.
+- `POST /2fa/enable` `{"code"}` → `{"recoveryCodes": [8 × "xxxxx-xxxxx"]}` (shown once). 400 on a
+  wrong code or without a pending secret.
+- `POST /2fa/disable` `{"password", "code"}` (`code` = TOTP or recovery code) → 200. 400 on a
+  wrong password or code.
+- `DELETE /users/:id/2fa` (admin) → 200, 403 for non-admins, 404 for an unknown user.
+
+### GET /logout — MUST
+
+Clears the cookie (`Max-Age=-1`). 200, empty body. The UI ignores the result.
+
+### POST /register — MUST (installer only)
+
+Accepted only when the peer address is `127.0.0.1` / `::1`; else
+`403 {"error":"Registrations are closed"}`. Request `{"email": "...", "password": "..."}`.
+- 200: `{"userid": "...", "email": "...", "isAdmin": true}` (body not used by the installer).
+- 400 `{"error":"already taken"}` if the user exists.
+- rmshelf rule: the **first** registered user becomes admin.
+
+### HEAD / — MUST
+
+Session check on app load. 200 if the token is valid, else 401.
+
+### GET /documents — MUST
+
+Used by Documents (tree, breadcrumbs, search) and Home (every stat).
+
+```json
+{
+  "Entries": [
+    { "id": "f1", "name": "Books", "isFolder": true,
+      "lastModified": "2026-12-01T10:00:00Z",
+      "children": [
+        { "id": "d1", "name": "Dune.epub", "type": "epub",
+          "lastModified": "2026-11-30T09:12:00Z", "size": 1048576 }
+      ] }
+  ],
+  "Trash": []
+}
+```
+
+- Top-level keys are capitalised `Entries` and `Trash` (both arrays, never `null`).
+- Folder: `id`, `name`, `isFolder: true`, `lastModified`, `children` (array, may be empty).
+- Document: `id`, `name`, `type` (`"notebook" | "pdf" | "epub"`; anything else counts as
+  "Other"), `lastModified` (RFC 3339), `size` (bytes, number). No `isFolder` key (or `false`).
+- Optional `shared: true` on a folder shows a shared badge.
+- Home reads: file count, folder count, sum of `size`, max `lastModified`, per-week counts,
+  per-`type` counts, 6 most recent files.
+- Order: folders first, then by name (UI re-sorts anyway).
+- Items whose parent is `"trash"` go in `Trash`. Orphans go in `Entries`.
+
+### GET /documents/:id[?type=pdf|epub|rmdoc] — MUST
+
+Default `type=pdf`. Body: the file bytes, `application/octet-stream`.
+- `pdf`: the original PDF (no annotation overlay), else a notebook rendered to a vector PDF
+  (v6 pen strokes only: no typed text, no templates). The viewer loads
+  `/ui/api/documents/:id` directly with react-pdf.
+- `epub`: the original EPUB. The tablet's sibling `.pdf` for an EPUB is blank pages, so the
+  viewer asks for this and renders it with epub.js.
+- `rmdoc`: the .rmdoc zip, with `Content-Disposition: attachment; filename="<id>.rmdoc"`.
+- 500 with JSON error if export fails.
+
+### POST /documents/upload — MUST
+
+`multipart/form-data`: `parent` (folder id, or `"root"` = top level), one or more `file`
+parts. File extensions arrive lower-cased (`.pdf`, `.epub`, `.rmdoc`, `.zip`).
+- 200: JSON array of the created docs (the UI ignores the content, but it must be JSON).
+- 409: `{"error": "document already exists", "docId": "<existing id>"}`. The UI deletes
+  `docId` and retries the upload once.
+- Other errors: JSON `{"error": "..."}`.
+
+### PUT /documents — MUST (rename + move)
+
+Request `{"documentId": "d1", "name": "New name", "parentId": ""}`. `parentId` `""` = root,
+`"trash"` = trash. 200 on success. On failure the UI shows the response text.
+
+### DELETE /documents/:id — MUST
+
+200, empty body. Works for folders too (Folder.jsx deletes each selected item).
+
+### POST /folders — MUST
+
+Request `{"name": "Books", "parentId": ""}` (`""` = root). 200 with JSON of the new folder
+(e.g. `{"id": "...", "name": "Books"}`).
+
+### GET /newcode — MUST
+
+200, a JSON **string**: `"abcdefgh"` (8-char one-time pairing code). The Connect page
+shows a 5-minute countdown, so the code must stay valid for at least 5 minutes.
+
+### GET /stats — MUST
+
+Per-user server stats for the Home page.
+
+```json
+{"version":"0.1.0","uptimeSeconds":42,"devices":1,"lastSync":"2026-12-03T10:00:00.123456789Z",
+ "storageBytes":84213,"blobCount":12,"documents":3,"folders":1}
+```
+
+- `version`: server crate version. `uptimeSeconds`: since process start.
+- `devices`: paired devices of the caller. `lastSync`: time of the last root write (RFC 3339), or `null`.
+- `storageBytes`/`blobCount`: sum and count of the caller's blob files.
+- `documents`/`folders`: visible items (not deleted, not in trash).
+
+### GET /sync/progress — rmshelf extension (live import progress)
+
+Per-user, cookie auth (401 without). The Files page polls it every 2 s while visible and shows
+"Importing from tablet" while `active` is true.
+
+```json
+{"documents_in_tree":3,"blobs_stored":12,"bytes_received":84213,
+ "last_activity":"2026-12-03T10:00:00.123Z","active":true}
+```
+
+- `documents_in_tree`: documents (not folders, not deleted, not in trash) in the current root.
+  Counted again only when the root changed since the last count.
+- `blobs_stored`/`bytes_received`: count and byte sum of the caller's blobs.
+- `last_activity`: last blob write/delete or root write (RFC 3339), or `null`.
+- `active`: `last_activity` is less than 60 s ago.
+- Cheap: counters in the `sync_stats` table, kept exact by SQLite triggers on `blobs` and `roots`
+  (same transaction as the index row, once per write also during a storage move). Created and
+  backfilled from `blobs` on the first start of a version that has it. Never scans storage.
+
+### POST /profile — MUST (change password)
+
+Request `{"userid": "<JWT UserID>", "currentPassword": "...", "newPassword": "..."}`.
+- 200 with the user JSON on success.
+- 400 `{"error":"Invalid email or password"}` on a wrong current password.
+- 400 if `userid` is not the caller.
+
+### Passcode resets — STUB
+
+- `GET /passcode/resets` → `200 []`. Item shape if ever built:
+  `{"RequestID": "uuid", "DeviceID": "...", "DeviceName": "...", "Created": "RFC3339"}`.
+  Polled every 5 s, so it must stay cheap.
+- `POST .../:uuid/approve`, `DELETE .../:uuid` → `404 {"error":"not found"}`.
+
+### Integrations — MUST (provider `localfs` only)
+
+Integrations belong to the user who made them (Go `.userprofile` model). Only an admin can
+create or edit one, because a `localfs` integration exposes a server directory; an admin makes
+it for their own account and pairs their own tablet. Tablet side: PROTOCOL.md 10.1.
+
+- Object: `{"ID":"<uuid>","Name":"...","Provider":"localfs","Path":"<relative path>"}`.
+  Go binds the request JSON case-insensitively, and the UI sends lower-case keys
+  (`name`, `provider`, `path`); rmshelf accepts both spellings.
+- `GET /integrations` → `200` array of the caller's integrations, oldest first.
+- `POST /integrations` `{"name","provider","path"}` → `200` the object.
+- `PUT /integrations/:id` → `200` the updated object. Not yours or unknown → `404`.
+- `DELETE /integrations/:id` → `202` empty. Not yours or unknown → `404`. Files stay on disk.
+- `GET /integrations/root` (admin) → `200 {"root":"<absolute INTEGRATIONS_DIR_ROOT>"}`.
+- Errors (JSON `{"error": msg}`):
+  - non-admin POST/PUT → `403 {"error":"Only an admin can add or change a directory integration."}`;
+    non-admin `GET /integrations/root` → `403 {"error":"forbidden"}`.
+  - another provider → `501 {"error":"provider not supported"}`.
+  - empty name → `400 {"error":"Name is required."}`.
+  - bad path (absolute, `..`, outside the root after symlinks) → `400 {"error":"Pick a folder inside the root. Do not use .. or start with /."}`.
+- `path` empty = the root itself. A missing folder is created (only under the checked part).
+- Audit: `integration.created`, `integration.updated`, `integration.deleted` (detail: name and
+  relative path, never the absolute server path).
+
+### Screenshare — STUB
+
+- `GET /screenshare/room` → `404 {"error":"no active session"}`. The page polls it every
+  2 s and joins only on 2xx, so a 404 keeps it on "Waiting".
+- All other screenshare paths → `404 {"error":"no active session"}`.
+
+### Users (admin) — STUB
+
+Admin middleware: non-admin → `403 {"error":"forbidden"}`.
+- `GET /users` → `200` array of all users:
+  `{"userid", "email", "name", "isAdmin", "CreatedAt", "totpEnabled"}`.
+- `POST /users`, `PUT /users`, `GET/DELETE /users/:id` → `501 {"error":"not supported"}`.
+
+### GET /audit — admin (audit log)
+
+Non-admin → `403 {"error":"forbidden"}`. `limit`: default 100, max 500 (clamped). Newest first:
+
+```json
+[{"id":12,"at":"2026-12-03T10:00:00.123456789Z","user":"me@example.com","ip":"127.0.0.1",
+  "event":"login.failure","detail":"wrong password"}]
+```
+
+Events: `login.success`, `login.failure` (`user` = attempted email, never the password),
+`user.created`, `device.paired`, `device.removed`, `document.deleted` (web UI deletes only),
+`2fa.enabled`, `2fa.disabled`, `2fa.failure`. `detail` is capped at 500 chars.

@@ -1,0 +1,9 @@
+.shell { height: 100vh; padding: .5rem; box-sizing: border-box; background: var(--shell); }
+.panel { height: 100%; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-2xl); background: var(--background); }
+.section { padding-block: 1rem; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
+.h { margin: 0 0 .75rem; font-size: 12px; font-weight: 500; color: var(--muted-foreground); letter-spacing: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; > * { min-width: 0; } }
+.wide { flex: 1 1 100%; }
+.inline { display: inline-flex; align-items: center; gap: .5rem; font-size: var(--text-sm); font-weight: 500; }
+.stack { display: flex; flex-direction: column; gap: 1px; }
+.art { width: 240px; height: 200px; overflow: hidden; border-radius: var(--radius); background: var(--muted); svg { width: 100%; height: auto; } }

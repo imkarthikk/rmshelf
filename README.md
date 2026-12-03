@@ -1,0 +1,159 @@
+<p align="center"><img src="ui/public/favicon.svg" width="72" height="72" alt=""></p>
+
+<h1 align="center">rM Shelf</h1>
+
+Self-hosted reMarkable cloud, rebuilt in Rust.
+
+- One small static binary (~9 MB), no runtime dependencies
+- Embedded, beautiful web UI (Dropbox-inspired)
+- SQLite + content-addressed blob storage
+- Speaks the reMarkable sync protocol (v3/v4) — works with stock firmware
+- Install anywhere: `curl -fsSL https://raw.githubusercontent.com/imkarthikk/rmshelf/master/install.sh | sh`
+
+Status: under active development. Not yet compatible with production devices.
+
+## Quickstart
+
+Server install: `curl -fsSL https://raw.githubusercontent.com/imkarthikk/rmshelf/master/install.sh | sh`
+
+The installer asks six short steps (admin, network, storage, review, install, done) and writes nothing until you pick Install. It needs only `sh`, `curl` and systemd. `RMSHELF_YES=1` with the `RMSHELF_*` variables runs it unattended, and `NO_COLOR`, `TERM=dumb` and non-UTF-8 locales get a plain fallback. Re-run it to upgrade: it keeps the JWT secret, so tablets stay paired.
+
+| | |
+|---|---|
+| ![Password prompt with strength hint](docs/img/installer-password.png) | ![Arrow-key choice menu](docs/img/installer-choice.png) |
+| ![Review before anything is written](docs/img/installer-review.png) | ![Success card with URLs and next steps](docs/img/installer-done.png) |
+
+From source (Rust + pnpm):
+
+```sh
+make release                      # builds ui/dist, then target/release/rmshelf (UI embedded)
+JWT_SECRET_KEY=$(openssl rand -hex 32) PORT=3100 DATADIR=./data target/release/rmshelf
+curl -s -d '{"email":"me@example.com","password":"..."}' http://127.0.0.1:3100/ui/api/register  # first user = admin, loopback only
+```
+
+Open http://localhost:3100, sign in, and pair the tablet with the code on the Connect page.
+
+Docker (linux/amd64 and linux/arm64; build the image yourself, none is published yet):
+
+```sh
+docker build -t rmshelf .
+docker run -d --name rmshelf -p 3100:3000 -v rmshelf-data:/data -e STORAGE_URL=https://rm.example.com rmshelf
+docker exec rmshelf curl -s -d '{"email":"me@example.com","password":"..."}' http://127.0.0.1:3000/ui/api/register  # first user = admin
+```
+
+Register accepts loopback only, and a mapped port reaches the container from the bridge IP, so create users from inside the container with `docker exec`.
+The image runs as uid `10001`, listens on `3000`, and keeps all state in the `/data` volume (`rmshelf.db`, blobs, `.jwt_secret`, integration files).
+
+| Env | Default | Meaning |
+|---|---|---|
+| `PORT` | `3100` (`3000` in Docker) | HTTP port |
+| `DATADIR` | `./data` (`/data` in Docker) | SQLite DB and blobs |
+| `JWT_SECRET_KEY` | generated into `DATADIR/.jwt_secret` | Keep it stable, or every pairing breaks |
+| `STORAGE_URL` | `https://local.appspot.com` | Public HTTPS URL the tablet reaches |
+| `RUST_LOG` / `LOGLEVEL` | `info` | Log filter |
+| `RATE_LIMIT_PER_MIN` | `5` | Login/register/pairing attempts per IP per minute, `0` = off |
+| `TRUSTED_PROXY` | unset | `true` = take the client IP from `X-Forwarded-For` |
+| `PUBLIC_TLS` | unset | `true` = send HSTS (set it when users reach rM Shelf over HTTPS) |
+| `INTEGRATIONS_DIR_ROOT` | `DATADIR/files` | The only folder tablets can browse and upload to (Settings > Integrations). Created on first use |
+| `INTEGRATIONS_MAX_UPLOAD_MB` | `200` | Largest file a tablet can save into an integration folder |
+| `STORAGE_BACKEND` | `local` | `local` (blobs under `DATADIR`) or `s3` (see below) |
+| `BLOB_ENCRYPTION` | `none` | Experimental scaffold, see Security. Not used for blobs yet |
+
+## Security
+
+- **Rate limit.** `POST /ui/api/login`, `POST /ui/api/register` and `POST /token/json/2/device/new` share one token bucket per client IP: `RATE_LIMIT_PER_MIN` attempts (default 5) as a burst, refilled at the same rate. Over the limit the server returns `429` with `Retry-After` (seconds) and `{"error": ...}`. The buckets live in memory, and idle ones are dropped after a minute.
+- **Integrations (Directory in file system).** A tablet can browse, download and upload files in a server folder. Every integration folder sits inside `INTEGRATIONS_DIR_ROOT`; ids with `..`, absolute paths or symlinks that lead out get `404`. Only an admin can create or edit an integration, and it belongs to the admin's own account. Uploads never overwrite (`name (2).pdf`) and are capped by `INTEGRATIONS_MAX_UPLOAD_MB`.
+- **Client IP.** The TCP peer address. Behind a reverse proxy, set `TRUSTED_PROXY=true` so the limit uses the last `X-Forwarded-For` entry (the one your proxy adds). Only set it when a proxy is always in front, or clients can forge the header. Register still refuses any request with forwarded headers.
+- **Headers.** Every response has `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy` that blocks camera, microphone and geolocation. HTML responses add a strict `Content-Security-Policy` (`'self'` only; the inline theme script is allowed by its SHA-256, computed at startup).
+- **HSTS.** `Strict-Transport-Security: max-age=31536000` only with `PUBLIC_TLS=true`. rM Shelf speaks plain HTTP, so TLS comes from your proxy.
+- **Audit log.** Admin > Activity (`GET /ui/api/audit`, admin only) lists sign-ins (success and failure; a failure records the attempted email, never the password), new users, paired and removed tablets, documents deleted from the web UI, and 2FA changes, each with time and client IP (same rule as the rate limit). Deletes made on the tablet are not logged. Entries older than 180 days are removed at startup.
+
+- **Two-factor authentication (TOTP).** Opt-in per user, for web sign-in only. Tablets and paired devices are not affected. RFC 6238: SHA1, 6 digits, 30 s, ±1 step. A code works once (replay is refused).
+  - Set up: Profile > Two-factor authentication > Set up. Scan the QR code (or type the key) in an authenticator app, then enter the 6-digit code.
+  - Recovery: after setup you see 8 one-time recovery codes, once. Save them. On the sign-in code step, choose "Use a recovery code". To get new codes, turn 2FA off and on again.
+  - Turn off: Profile > Turn off, with your password and a code (or a recovery code).
+  - Admin reset: Admin > Members > the shield button on a user with the 2FA badge, for someone who lost both the phone and the recovery codes.
+  - Storage: the base32 secret is stored as-is in `DATADIR/rmshelf.db`. Recovery codes are stored as SHA-256 hashes. Protect `DATADIR` (it also holds `.jwt_secret`).
+- **Blob encryption (experimental scaffold).** `src/encryption.rs` has XChaCha20-Poly1305 `encrypt`/`decrypt` and a key file `DATADIR/.blob_key` (created on first use, mode 0600) when `BLOB_ENCRYPTION=xchacha20`. It is **not** wired into blob reads and writes yet: setting the variable changes nothing today. Do not depend on it.
+
+## S3 storage (Cloudflare R2, MinIO, AWS)
+
+With `STORAGE_BACKEND=s3`, blobs go to a bucket under `[S3_PREFIX]users/<uid>/blobs/<sha256>`, the same layout as on disk.
+SQLite (`DATADIR/rmshelf.db`) stays local: it holds the sync root, history and the blob index, so keep `DATADIR` on a disk and back it up.
+`STORAGE_URL` is unrelated: it stays the public URL the tablet reaches.
+
+| Env | Default | Meaning |
+|---|---|---|
+| `S3_ENDPOINT` | required | R2: `https://<account-id>.r2.cloudflarestorage.com`, MinIO: `http://host:9000` |
+| `S3_BUCKET` | required | Bucket name (create it first) |
+| `S3_KEY` / `S3_SECRET` | required | Access key ID and secret |
+| `S3_REGION` | `auto` | R2 uses `auto`. AWS needs the real region |
+| `S3_PATH_STYLE` | `true` | `false` for virtual-hosted URLs (`bucket.endpoint`) |
+| `S3_PREFIX` | empty | Folder in the bucket. `rmshelf` and `rmshelf/` both store under `rmshelf/users/...`. Empty = bucket root (the old layout). `..` and control characters stop the server at start |
+
+The server refuses to start when `s3` is set and a required value is missing. The installer asks for these when you pick `s3`
+(non-interactive: `RMSHELF_STORAGE=s3 RMSHELF_S3_ENDPOINT=.. RMSHELF_S3_BUCKET=.. RMSHELF_S3_KEY=.. RMSHELF_S3_SECRET=..`, optional `RMSHELF_S3_PREFIX=..`).
+
+**Cloudflare R2.** In the Cloudflare dashboard, create a bucket (R2 > Create bucket), then an API token
+(R2 > Manage API tokens > Create API token) with **Object Read & Write** on that bucket. Copy the Access Key ID and
+Secret Access Key, and the account ID from the R2 overview page. In `/etc/rmshelf.env`:
+
+```sh
+STORAGE_BACKEND=s3
+S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+S3_BUCKET=rmshelf
+S3_KEY=<access key id>
+S3_SECRET=<secret access key>
+S3_REGION=auto
+S3_PATH_STYLE=true
+```
+
+Or in the web UI: Settings > Storage > Cloudflare R2, fill in the account ID, bucket, access key ID and secret, press
+"Test connection", then save (region `auto` and path-style URLs are set for you, under Advanced).
+
+**One bucket, several servers.** `S3_PREFIX` (Settings > Storage > Advanced > "Folder in the bucket") keeps each
+rM Shelf instance, or other data, in its own folder of one bucket. Two instances on one R2 bucket:
+
+```sh
+# server A, /etc/rmshelf.env            # server B, /etc/rmshelf.env
+S3_BUCKET=shared                        S3_BUCKET=shared
+S3_PREFIX=home                          S3_PREFIX=office
+# objects: home/users/<uid>/blobs/...   # objects: office/users/<uid>/blobs/...
+```
+
+Each instance only reads and writes under its own folder. A live move (below) can also move files from one folder to another in the same bucket.
+
+**From the web UI.** Settings > Storage sets the same values, with a "Test connection" button. One rule decides which config wins:
+once you save there, the settings in `DATADIR/rmshelf.db` win over every `STORAGE_BACKEND` / `S3_*` variable; before that, the environment applies.
+The S3 secret is stored as-is in `rmshelf.db` (like the 2FA secrets): protect `DATADIR`. Storage is read at start, so a change applies after a restart.
+Under systemd the page has a "Restart now" button (the unit uses `Restart=always`). Otherwise restart rM Shelf yourself.
+
+**Switch storage with your files (no downtime).** When you save a different storage in Settings > Storage
+(disk to a bucket, a bucket to disk, or one bucket to another), the dialog asks what to do with your files:
+
+- **Move my files to the new storage** (recommended, the default when there are files). rM Shelf copies every blob in the
+  background while it keeps serving tablets and the web UI. New writes go to both storages during the move. When every file
+  is in the new storage with the right size, rM Shelf checks them all once more and switches on the spot: no restart.
+  The page shows the progress and has a Cancel button. If the new storage fails, the move stops and rM Shelf keeps using the
+  old storage. A move cut short by a restart continues on its own at the next start.
+- **Switch without moving** saves the settings for the next restart. Files already stored stay where they are.
+
+Your old files are always left in place. Delete them yourself once you are happy. An empty library switches right away.
+
+**Offline: move a local install to S3 from the command line.** `rmshelf migrate --to s3` still works with the server stopped:
+
+1. Save the S3 settings in Settings > Storage (do not restart yet), or set `STORAGE_BACKEND=s3` and `S3_*` in `/etc/rmshelf.env`.
+2. Stop the server and copy the blobs, with the same environment as the service:
+   ```sh
+   sudo systemctl stop rmshelf
+   sudo sh -c 'set -a; . /etc/rmshelf.env; rmshelf migrate --to s3'
+   sudo systemctl start rmshelf
+   ```
+
+`rmshelf migrate --to s3` copies every blob in the index from `DATADIR/users/<uid>/blobs/` to the bucket, one at a time. It skips objects
+already in the bucket with the same size, checks the size after each upload, prints a summary (copied, skipped, failed, bytes), and exits
+non-zero when any copy failed. It never deletes local files and is safe to run again. If a bad S3 setting stops documents from loading, fix it
+in Settings > Storage (or choose This server's disk) and restart: sign-in and the admin pages do not need the bucket.
+
+Tests: `cargo test`, `scripts/audit-check.sh`, `scripts/totp-check.sh`, `scripts/sync-walk.sh` (against a running server), `BIN=target/debug/rmshelf scripts/conformance.sh`,
+`scripts/s3-test.sh` (S3 backend against a throwaway MinIO container, needs Docker).

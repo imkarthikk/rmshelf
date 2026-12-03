@@ -1,0 +1,50 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: cd ui && pnpm install --frozen-lockfile && pnpm build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      # own Python: the runner's system pip refuses installs (PEP 668); the ziglang wheel brings zig
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cargo-zigbuild
+
+      - name: Build musl binaries
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+        run: |
+          mkdir -p out
+          for arch in x86_64 aarch64; do
+            cargo zigbuild --release --target $arch-unknown-linux-musl
+            cp target/$arch-unknown-linux-musl/release/rmshelf out/rmshelf-$arch-linux
+          done
+          ls -lh out
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*

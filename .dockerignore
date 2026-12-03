@@ -1,0 +1,12 @@
+.git
+.github
+target
+ui/node_modules
+ui/dist
+node_modules
+docs
+scripts
+*.db
+*.db-*
+.env
+data

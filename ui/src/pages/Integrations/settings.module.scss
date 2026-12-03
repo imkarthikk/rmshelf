@@ -1,0 +1,211 @@
+// Shared by Settings and Admin: settings page shell, hairline lists, two-column modal forms.
+
+.page {
+  max-width: 760px;
+  padding: 40px;
+  color: var(--ink);
+  font-family: var(--font);
+  @media (max-width: 600px) { padding: 24px 16px; }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  h1 { font-size: 28px; font-weight: 500; letter-spacing: -0.01em; margin: 0; }
+  h2 { font-size: 22px; font-weight: 500; letter-spacing: -0.01em; line-height: 40px; margin: 0; }
+}
+
+.lede { font-size: 14px; color: var(--ink-2); margin: 0 0 28px; max-width: 64ch; }
+
+.addBtn { flex-shrink: 0; }
+
+.toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+
+.search {
+  position: relative;
+  flex: 1;
+  max-width: 320px;
+  svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
+  input { padding-left: 38px; }
+}
+
+.count { font-size: 13px; color: var(--ink-3); margin-left: auto; }
+
+.list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
+
+.colHead {
+  display: grid;
+  align-items: center;
+  height: 40px;
+  font-size: 13px;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line-soft);
+  > span:first-child { padding-left: 8px; }
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line-soft);
+  transition: background-color var(--dur) var(--ease);
+  &:hover, &:focus-within { background: var(--wash); }
+  &:hover .actions, &:focus-within .actions { opacity: 1; }
+}
+
+// The whole row opens the editor; actions sit on top of it.
+.rowMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  padding: 8px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  &:focus-visible { outline: none; box-shadow: var(--focus); }
+}
+
+.tile {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+.text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.name { font-size: 15px; font-weight: 500; letter-spacing: .01em; line-height: 20px; }
+.sub {
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  gap: 4px;
+  padding-right: 8px;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+  @media (hover: none) { opacity: 1; }
+}
+
+// Row icon buttons use the shared "btn btn-ghost btn-icon"; .danger turns the hover red.
+.danger.danger { --bs-btn-hover-color: var(--destructive); --bs-btn-hover-bg: color-mix(in oklab, var(--destructive) 10%, transparent); }
+
+// Admin members grid: person | role | created | actions
+.memberCols { grid-template-columns: minmax(0, 1fr) 96px 120px 128px; }
+.member { display: grid; grid-template-columns: minmax(0, 1fr) 96px 120px 128px; }
+.member .rowMain { grid-column: 1; }
+.member .actions { justify-content: flex-end; }
+.cell { font-size: 13px; color: var(--ink-2); padding: 0 8px; }
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--blue-wash);
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--wash-2);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  &.admin { background: var(--ink); color: var(--cream); }
+}
+
+@media (max-width: 600px) {
+  .memberCols { display: none; }
+  .member { grid-template-columns: minmax(0, 1fr) auto; }
+  .member .created { display: none; }
+  .member .roleCell { display: none; }
+}
+
+.inline { display: flex; align-items: center; gap: 12px; padding: 14px 0; font-size: 14px; color: var(--ink-2); }
+
+.state { padding: 48px 0; color: var(--ink-2); font-size: 14px; }
+
+// Modal: two-column label | control form.
+.modalTitle { font-size: 20px; font-weight: 500; }
+
+.form {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px 20px;
+  :global(.form-label) { margin: 0; font-size: 14px; font-weight: 500; color: var(--ink-2); }
+  :global(.form-check) { grid-column: 2; margin: 0; font-size: 14px; }
+  .group { display: contents; }
+  > :global(.alert) { grid-column: 1 / -1; margin: 0; }
+  @media (max-width: 520px) {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    :global(.form-label) { margin-top: 10px; }
+    :global(.form-check) { grid-column: 1; margin-top: 10px; }
+  }
+}
+
+.formError {
+  grid-column: 1 / -1;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--danger-wash);
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+// Not an error the user can fix: neutral, with an info icon.
+.formInfo {
+  display: flex; align-items: flex-start; gap: 8px;
+  background: var(--wash-2); color: var(--ink);
+  svg { flex: none; margin-top: 2px; color: var(--blue); }
+}
+
+.footer { gap: 8px; > * { margin: 0; } }
+
+// Admin members: 2FA badge + turn-off confirmation
+.nameLine { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tfa {
+  flex: none; display: inline-flex; align-items: center; gap: 3px;
+  height: 20px; padding: 0 7px; border-radius: var(--r-pill);
+  background: var(--blue-wash); color: var(--blue);
+  font-size: 11px; font-weight: 600; letter-spacing: .02em;
+}
+.confirmBody { p { margin: 0; font-size: 14px; line-height: 20px; color: var(--ink-2); } strong { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; } .formError { margin-top: 12px; } }
+
+// Integration modal: helper text under the folder field
+.hint {
+  grid-column: 2; margin-top: -8px; font-size: 13px; line-height: 18px; color: var(--ink-3);
+  code { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+  @media (max-width: 520px) { grid-column: 1; margin-top: 2px; }
+}

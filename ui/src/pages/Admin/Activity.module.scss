@@ -1,0 +1,77 @@
+// Admin > Activity: event | user + detail | ip | when
+.cols, .row { display: grid; grid-template-columns: 148px minmax(0, 1fr) 132px 112px; gap: 12px; }
+.cols { padding: 0 8px; }
+.cols > span:first-child { padding-left: 0; }
+
+.row {
+  align-items: center;
+  min-height: 56px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line-soft);
+  transition: background-color var(--dur) var(--ease);
+  &:hover { background: var(--wash); }
+}
+
+.user {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mono {
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.when { text-align: right; padding-right: 8px; }
+.ipInline { display: none; font-variant-numeric: tabular-nums; }
+
+.fail { background: var(--danger-wash); color: var(--danger); }
+
+.bone {
+  height: 12px;
+  border-radius: var(--r-sm);
+  background: var(--wash-2);
+  animation: pulse 1.2s var(--ease) infinite alternate;
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+}
+@keyframes pulse { to { opacity: .45; } }
+
+.foot { display: flex; align-items: center; gap: 12px; padding-top: 16px; }
+.foot > :first-child { margin-left: 0; }
+.more { margin-left: auto; }
+
+@media (max-width: 600px) {
+  .cols { display: none; }
+  .row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "pill when" "text text"; row-gap: 6px; }
+  .row > :first-child { grid-area: pill; }
+  .row > :nth-child(2) { grid-area: text; }
+  .row > .when { grid-area: when; }
+  .ipCell { display: none; }
+  .ipInline { display: block; }
+}
+
+// Admin section tabs (chips, per DESIGN.md)
+.tabs { display: flex; gap: 8px; margin-bottom: 24px; }
+.tab {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--wash);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+  &:hover { background: var(--wash-2); color: var(--ink); }
+  &:focus-visible { outline: none; box-shadow: var(--focus); }
+  &.on { background: var(--ink); color: var(--cream); }
+}

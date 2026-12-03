@@ -1,0 +1,72 @@
+.page {
+  max-width: 880px;
+  padding: 40px;
+  color: var(--ink);
+  font-family: var(--font);
+  @media (max-width: 600px) { padding: 24px 16px; }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+  h1 { font-size: 28px; font-weight: 500; letter-spacing: -0.01em; margin: 0; }
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--wash-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.waiting .dot, .connecting .dot { animation: pulse 1.4s var(--ease) infinite; }
+.connecting .dot { background: var(--blue); }
+.streaming .dot { background: var(--lime); box-shadow: 0 0 0 3px rgba(180, 220, 25, .25); }
+.error .dot { background: var(--maroon); }
+
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+
+// Waiting / connecting / error stand-in for the canvas frame.
+.placeholder,
+.stage {
+  background: var(--panel);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  padding: 24px;
+  @media (max-width: 600px) { padding: 12px; }
+}
+
+.placeholder {
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+  color: var(--ink-2);
+  p { margin: 0; max-width: 40ch; font-size: 14px; }
+}
+
+.stage canvas { box-shadow: 0 1px 2px rgba(5,5,5,.08), 0 8px 24px rgba(5,5,5,.10); }
+
+.toolbar {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 600px;
+  :global(.btn) { display: inline-flex; align-items: center; gap: 8px; }
+}
+
+.end { margin-left: auto; }

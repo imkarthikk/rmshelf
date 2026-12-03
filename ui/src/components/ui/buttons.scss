@@ -1,0 +1,137 @@
+// Buttons: the ONE definition. Global classes, imported by App.scss (after bootstrap) and by the Kit page.
+// Kit <Button>, react-bootstrap <Button> and plain <button className="btn btn-ghost btn-sm"> all render these.
+// Variants: .btn-primary (solid ink), .btn-secondary (hairline), .btn-ghost (bare), .btn-danger (solid),
+// .btn-outline-danger (quiet danger), .btn-link (text). Sizes: .btn-sm 28 / .btn 32 / .btn-lg 40. Shape: .btn-icon.
+// Bootstrap names (outline-*, light, dark, outline) are aliases so old call sites follow.
+.btn {
+  --bs-btn-padding-x: 14px;
+  --bs-btn-padding-y: 0;
+  --bs-btn-font-size: 13px;
+  --bs-btn-font-weight: 500;
+  --bs-btn-line-height: 1;
+  --bs-btn-border-width: 1px;
+  --bs-btn-border-radius: var(--radius-pill);
+  --bs-btn-focus-box-shadow: var(--focus-ring);
+  --bs-btn-disabled-opacity: .45;
+  --bs-btn-active-shadow: none;
+  // defaults = ghost-like, so a bare .btn still has every state
+  --bs-btn-bg: transparent; --bs-btn-color: var(--foreground); --bs-btn-border-color: transparent;
+  --bs-btn-hover-bg: var(--row-hover); --bs-btn-hover-color: var(--foreground); --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-bg: var(--row-active); --bs-btn-active-color: var(--foreground); --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-bg: transparent; --bs-btn-disabled-color: var(--foreground); --bs-btn-disabled-border-color: transparent;
+
+  // Own the properties too, so the kit works without bootstrap (/__kit). Same vars bootstrap reads.
+  padding: 0 var(--bs-btn-padding-x);
+  font-family: inherit;
+  font-size: var(--bs-btn-font-size);
+  font-weight: var(--bs-btn-font-weight);
+  line-height: var(--bs-btn-line-height);
+  color: var(--bs-btn-color);
+  background-color: var(--bs-btn-bg);
+  border: var(--bs-btn-border-width) solid var(--bs-btn-border-color);
+  border-radius: var(--bs-btn-border-radius);
+  cursor: pointer;
+  height: var(--btn-h);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  user-select: none;
+  transition: background-color var(--duration-fast) ease-out, color var(--duration-fast) ease-out,
+    border-color var(--duration-fast) ease-out, box-shadow var(--duration-fast) ease-out, transform var(--duration-fast) ease-out;
+  &:hover { color: var(--bs-btn-hover-color); background-color: var(--bs-btn-hover-bg); border-color: var(--bs-btn-hover-border-color); }
+  &:active { color: var(--bs-btn-active-color); background-color: var(--bs-btn-active-bg); border-color: var(--bs-btn-active-border-color); }
+  &:disabled, &[aria-disabled="true"] {
+    opacity: var(--bs-btn-disabled-opacity); pointer-events: none;
+    color: var(--bs-btn-disabled-color); background-color: var(--bs-btn-disabled-bg); border-color: var(--bs-btn-disabled-border-color);
+  }
+  &:focus-visible { outline: 0; box-shadow: var(--bs-btn-focus-box-shadow); }
+  &:hover { text-decoration: none; }
+  &:active:not(:disabled) { transform: scale(.97); }
+  &[aria-busy="true"] { cursor: progress; }
+  svg { flex: none; width: 16px; height: 16px; }
+  &:not(.btn-icon):has(> svg:first-child) { padding-left: 11px; }
+  @media (prefers-reduced-motion: reduce) { &:active:not(:disabled) { transform: none; } }
+}
+.btn-sm { --bs-btn-padding-x: 11px; --bs-btn-font-size: 12px; height: var(--btn-h-sm); gap: 5px;
+  svg { width: 14px; height: 14px; } &:not(.btn-icon):has(> svg:first-child) { padding-left: 9px; } }
+.btn-lg { --bs-btn-padding-x: 18px; --bs-btn-font-size: 14px; height: var(--btn-h-lg); gap: 8px;
+  &:not(.btn-icon):has(> svg:first-child) { padding-left: 14px; } }
+.btn-icon { --bs-btn-padding-x: 0; width: var(--btn-h);
+  &.btn-sm { width: var(--btn-h-sm); } &.btn-lg { width: var(--btn-h-lg); } }
+
+.btn-primary, .btn-dark, .btn-success, .btn-info {
+  --bs-btn-bg: var(--foreground);
+  --bs-btn-color: var(--background);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-bg: color-mix(in oklab, var(--foreground) 84%, var(--background));
+  --bs-btn-hover-color: var(--background);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-bg: color-mix(in oklab, var(--foreground) 76%, var(--background));
+  --bs-btn-active-color: var(--background);
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-bg: var(--foreground);
+  --bs-btn-disabled-color: var(--background);
+  --bs-btn-disabled-border-color: transparent;
+}
+.btn-secondary, .btn-outline, .btn-outline-secondary, .btn-outline-primary, .btn-light, .btn-outline-dark, .btn-outline-light {
+  --bs-btn-bg: transparent;
+  --bs-btn-color: var(--foreground);
+  --bs-btn-border-color: var(--border);
+  --bs-btn-hover-bg: var(--row-hover);
+  --bs-btn-hover-color: var(--foreground);
+  --bs-btn-hover-border-color: var(--border);
+  --bs-btn-active-bg: var(--row-active);
+  --bs-btn-active-color: var(--foreground);
+  --bs-btn-active-border-color: var(--border);
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-color: var(--foreground);
+  --bs-btn-disabled-border-color: var(--border);
+}
+.btn-ghost, .btn-link {
+  --bs-btn-bg: transparent;
+  --bs-btn-color: var(--muted-foreground);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-bg: var(--row-hover);
+  --bs-btn-hover-color: var(--foreground);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-bg: var(--row-active);
+  --bs-btn-active-color: var(--foreground);
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-color: var(--muted-foreground);
+  --bs-btn-disabled-border-color: transparent;
+  text-decoration: none;
+}
+.btn-link { --bs-btn-color: var(--primary); --bs-btn-hover-color: var(--primary); --bs-btn-active-color: var(--primary); --bs-btn-hover-bg: transparent; --bs-btn-active-bg: transparent;
+  &:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.btn-danger {
+  --bs-btn-bg: var(--destructive);
+  --bs-btn-color: var(--destructive-foreground);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-bg: color-mix(in oklab, var(--destructive) 88%, #000);
+  --bs-btn-hover-color: var(--destructive-foreground);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-bg: color-mix(in oklab, var(--destructive) 78%, #000);
+  --bs-btn-active-color: var(--destructive-foreground);
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-bg: var(--destructive);
+  --bs-btn-disabled-color: var(--destructive-foreground);
+  --bs-btn-disabled-border-color: transparent;
+}
+.btn-outline-danger {
+  --bs-btn-bg: transparent;
+  --bs-btn-color: var(--destructive);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-bg: color-mix(in oklab, var(--destructive) 10%, transparent);
+  --bs-btn-hover-color: var(--destructive);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-active-bg: color-mix(in oklab, var(--destructive) 16%, transparent);
+  --bs-btn-active-color: var(--destructive);
+  --bs-btn-active-border-color: transparent;
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-color: var(--destructive);
+  --bs-btn-disabled-border-color: transparent;
+}

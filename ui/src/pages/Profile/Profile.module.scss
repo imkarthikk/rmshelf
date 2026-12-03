@@ -1,0 +1,116 @@
+.section { padding-bottom: 32px; & + & { padding-top: 32px; border-top: 1px solid var(--line); } }
+.h2 { font-size: 15px; font-weight: 500; letter-spacing: .3px; margin: 0 0 8px; }
+.sectionLead { font-size: 13px; color: var(--ink-2); margin: 0 0 8px; }
+
+.row {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 16px;
+  align-items: baseline;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+  margin: 0;
+  &:last-child { border-bottom: 0; }
+  @media (max-width: 600px) { grid-template-columns: 1fr; gap: 6px; }
+}
+.label { font-size: 13px; color: var(--ink-2); margin: 0; }
+.value { min-width: 0; }
+.text { font-size: 15px; overflow-wrap: anywhere; }
+// Inputs sit on the label's baseline line: nudge label to the input's text line.
+form .row { align-items: start; border-bottom: 0; padding: 8px 0; .label { padding-top: 10px; } }
+form .submitRow { padding-top: 16px; }
+.submitRow { border-bottom: 0; @media (max-width: 600px) { .label { display: none; } } }
+
+.pw {
+  position: relative;
+  max-width: 360px;
+  :global(.form-control) { height: 40px; padding-right: 44px; border-radius: var(--r-md); }
+  :global(.form-control.is-invalid) { background-image: none; border-color: var(--maroon); }
+}
+.eye {
+  position: absolute; top: 4px; right: 4px;
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink-2);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  &:hover { background: var(--wash-2); color: var(--ink); }
+  &:focus-visible { outline: none; box-shadow: var(--focus); }
+}
+.fieldError, .formError { font-size: 13px; color: var(--maroon); margin: 6px 0 0; }
+.formError { margin-top: 12px; }
+.success {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--ink); margin: 12px 0 0;
+  svg { color: var(--blue); }
+}
+
+.btn.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 16px;
+  border-radius: var(--r-md); font-weight: 500;
+}
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin .7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2s; } }
+
+// Two-factor authentication
+.small.small { height: 32px; padding: 0 12px; gap: 6px; font-size: 13px; }
+.btnRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 0; }
+.inlineState { display: flex; align-items: center; gap: 12px; padding: 14px 0; font-size: 14px; color: var(--ink-2); }
+.status {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 10px; border-radius: var(--r-pill);
+  background: var(--wash-2); font-size: 12px; font-weight: 500; color: var(--ink);
+  &.on { background: var(--ink); color: var(--cream); }
+}
+.row:has(+ .submitRow) { border-bottom: 0; }
+.warn { color: var(--danger); font-size: 13px; }
+
+.setup {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 28px; align-items: start; padding-top: 16px;
+  @media (max-width: 600px) { grid-template-columns: 1fr; gap: 20px; }
+}
+// QR stays black on white in dark mode too: scanners need the contrast.
+.qr {
+  padding: 8px; border-radius: var(--r-lg); background: #fff;
+  box-shadow: 0 0 0 1px var(--line-soft), var(--shadow-card); justify-self: start;
+  img { display: block; width: 168px; height: 168px; image-rendering: pixelated; }
+}
+.setupSteps { min-width: 0; max-width: 360px; }
+.stepText { display: flex; gap: 10px; font-size: 14px; line-height: 20px; margin: 0 0 12px; }
+label.stepText { margin-top: 20px; }
+.stepNum {
+  flex: none; width: 20px; height: 20px; display: grid; place-items: center;
+  border-radius: 50%; background: var(--ink); color: var(--cream); font-size: 12px; font-weight: 600;
+}
+.keyLabel { font-size: 13px; color: var(--ink-2); margin: 0 0 6px 30px; }
+.keyRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: 30px; }
+.key {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; color: var(--ink);
+  background: var(--wash); padding: 6px 10px; border-radius: var(--r-sm); overflow-wrap: anywhere; user-select: all;
+}
+.code.code, .codeOrRecovery.codeOrRecovery { height: 48px; border-radius: var(--r-md); max-width: 360px; }
+.code.code {
+  max-width: 220px; margin-left: 30px; font-size: 22px; letter-spacing: .4em; text-indent: .4em;
+  text-align: center; font-variant-numeric: tabular-nums;
+  &:global(.is-invalid) { background-image: none; padding-right: 12px; border-color: var(--maroon); }
+  &::placeholder { color: var(--ink-3); opacity: .5; }
+}
+.setupSteps .fieldError, .setupSteps .btnRow { margin-left: 30px; }
+.codeOrRecovery.codeOrRecovery { height: 40px; &:global(.is-invalid) { background-image: none; border-color: var(--maroon); } }
+
+.h3 { font-size: 15px; font-weight: 500; margin: 20px 0 4px; }
+.codes {
+  display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px;
+  margin: 12px 0 0; padding: 16px 20px; list-style: none;
+  background: var(--panel); border-radius: var(--r-md);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 15px; letter-spacing: .04em;
+  user-select: all;
+  @media (max-width: 380px) { grid-template-columns: 1fr; }
+}
+.check { margin: 20px 0 16px; font-size: 14px; }

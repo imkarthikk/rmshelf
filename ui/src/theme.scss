@@ -1,0 +1,10 @@
+// Legacy names kept so older module files still compile. New code: use tokens.scss vars directly.
+$background1: var(--surface);
+$background2: var(--panel);
+$foreground1: var(--ink);
+$foreground2: var(--ink-2);
+$foreground3: var(--ink-3);
+$action-rgb: 0, 97, 254;
+$action: var(--blue);
+$accept: var(--blue);
+$reject: var(--maroon);

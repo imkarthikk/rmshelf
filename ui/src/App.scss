@@ -1,0 +1,308 @@
+@import "./tokens.scss";
+@import "bootstrap/scss/bootstrap";
+
+// ---------- Base ----------
+:root {
+  --bs-body-font-family: var(--font);
+  --bs-body-font-size: 1rem;
+  --bs-body-line-height: 1.5;
+  --bs-body-color: var(--ink);
+  --bs-body-bg: var(--surface);
+  --bs-emphasis-color: var(--ink);
+  --bs-heading-color: var(--ink);
+  --bs-secondary-color: var(--ink-2);
+  --bs-tertiary-color: var(--ink-3);
+  --bs-secondary-bg: var(--panel);
+  --bs-tertiary-bg: var(--panel);
+  --bs-border-color: var(--line);
+  --bs-border-color-translucent: var(--line-soft);
+  --bs-border-radius: var(--r-md);
+  --bs-border-radius-sm: var(--r-sm);
+  --bs-border-radius-lg: var(--r-lg);
+  --bs-code-color: var(--ink);
+  --bs-focus-ring-color: var(--blue-wash);
+
+  // react-toastify
+  --toastify-font-family: var(--font);
+  --toastify-toast-min-height: 48px;
+  --toastify-toast-bd-radius: var(--r-md);
+  --toastify-color-light: var(--ink);
+  --toastify-text-color-light: var(--cream);
+  --toastify-icon-color-success: var(--lime);
+  --toastify-icon-color-info: var(--blue);
+}
+
+html, body, #root { height: 100%; }
+html, body { overflow: hidden; }
+body {
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--surface);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "ss01";
+}
+::selection { background: var(--blue-wash); }
+h1, h2, h3, h4, h5, h6 { font-weight: 500; letter-spacing: -0.01em; }
+a { color: var(--blue); text-decoration: none; }
+a:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+code {
+  color: var(--ink);
+  background: var(--wash);
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+  font-size: 13px;
+}
+hr { border-color: var(--line); opacity: 1; }
+.text-muted { color: var(--ink-2) !important; }
+.flex-spacer { flex: 1; }
+.vstack { gap: 2em; }
+div[role="button"] > p { margin: 1em; }
+
+// ---------- Buttons ----------
+// One definition for every button: components/ui/buttons.scss (after bootstrap, so it wins ties).
+@import "./components/ui/buttons";
+
+.btn-close {
+  --bs-btn-close-opacity: .6;
+  --bs-btn-close-hover-opacity: 1;
+  --bs-btn-close-focus-shadow: var(--focus);
+  border-radius: var(--r-sm);
+}
+
+// ---------- Forms ----------
+.form-control, .form-select {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--ink);
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  &::placeholder { color: var(--ink-3); }
+  &:hover:not(:disabled):not(:focus) { border-color: var(--ink-3); }
+  &:focus {
+    color: var(--ink);
+    background-color: var(--surface);
+    border-color: var(--blue);
+    box-shadow: 0 0 0 1px var(--blue), 0 0 0 4px var(--blue-wash);
+  }
+  &:disabled, &[readonly] { background-color: var(--panel); color: var(--ink-2); }
+  &.is-invalid { border-color: var(--maroon); }
+}
+.form-select { padding-right: 36px; background-position: right 12px center; }
+.form-control-sm, .form-select-sm { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.form-label { font-size: 13px; font-weight: 500; color: var(--ink-2); margin-bottom: 6px; }
+.form-text { font-size: 13px; color: var(--ink-3); }
+.invalid-feedback { color: var(--maroon); font-size: 13px; }
+.form-check-input {
+  width: 18px;
+  height: 18px;
+  margin-top: .15em;
+  background-color: var(--surface);
+  border: 1.5px solid var(--ink-3);
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  &[type="checkbox"] { border-radius: 5px; }
+  &:checked, &:indeterminate { background-color: var(--ink); border-color: var(--ink); }
+  &:focus { box-shadow: none; border-color: var(--ink-2); }
+  &:focus-visible { box-shadow: var(--focus); }
+}
+.form-switch .form-check-input { width: 32px; border-radius: var(--r-pill); }
+.form-check-label { color: var(--ink); }
+.input-group-text {
+  background: var(--wash);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  border-radius: var(--r-md);
+  font-size: 14px;
+}
+
+// ---------- Modals ----------
+.modal {
+  --bs-modal-bg: var(--surface);
+  --bs-modal-color: var(--ink);
+  --bs-modal-border-width: 0;
+  --bs-modal-border-radius: var(--r-lg);
+  --bs-modal-inner-border-radius: var(--r-lg);
+  --bs-modal-box-shadow: var(--shadow-pop);
+  --bs-modal-header-padding: 24px 24px 8px;
+  --bs-modal-header-border-width: 0;
+  --bs-modal-footer-border-width: 0;
+  --bs-modal-padding: 8px 24px 16px;
+  --bs-modal-footer-gap: 8px;
+}
+.modal-content { box-shadow: var(--shadow-pop); }
+.modal-title { font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }
+.modal-footer { padding: 8px 24px 24px; }
+.modal-footer > * { margin: 0; }
+.modal-backdrop { --bs-backdrop-bg: #000; --bs-backdrop-opacity: var(--backdrop-opacity); }
+
+// ---------- Dropdowns ----------
+.dropdown-menu {
+  --bs-dropdown-bg: var(--surface);
+  --bs-dropdown-color: var(--ink);
+  --bs-dropdown-border-width: 0;
+  --bs-dropdown-border-radius: var(--r-lg);
+  --bs-dropdown-box-shadow: var(--shadow-pop);
+  --bs-dropdown-padding-x: 8px;
+  --bs-dropdown-padding-y: 8px;
+  --bs-dropdown-font-size: 14px;
+  --bs-dropdown-link-color: var(--ink);
+  --bs-dropdown-link-hover-color: var(--ink);
+  --bs-dropdown-link-hover-bg: var(--wash);
+  --bs-dropdown-link-active-color: var(--ink);
+  --bs-dropdown-link-active-bg: var(--wash-2);
+  --bs-dropdown-item-padding-x: 12px;
+  --bs-dropdown-item-padding-y: 8px;
+  --bs-dropdown-divider-bg: var(--line-soft);
+  --bs-dropdown-divider-margin-y: 6px;
+  --bs-dropdown-header-color: var(--ink-3);
+  --bs-dropdown-header-padding-x: 12px;
+  min-width: 200px;
+  box-shadow: var(--shadow-pop);
+}
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--r-md);
+  transition: background-color var(--dur) var(--ease);
+  svg { color: var(--ink-2); flex: none; }
+  &:hover { text-decoration: none; }
+}
+.dropdown-item-text, .dropdown-header { font-size: 13px; }
+
+// ---------- Toasts (react-toastify) ----------
+.Toastify__toast {
+  font-size: 14px;
+  font-weight: 500;
+  padding: 12px 16px;
+  box-shadow: var(--shadow-pop);
+  border-radius: var(--r-md);
+}
+.Toastify__toast-icon { width: 18px; }
+.Toastify__close-button { color: var(--cream); opacity: .6; align-self: center; }
+.Toastify__progress-bar { height: 2px; }
+
+// ---------- Tables ----------
+.table, .table-dark {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--ink);
+  --bs-table-border-color: var(--line-soft);
+  --bs-table-striped-bg: transparent;
+  --bs-table-striped-color: var(--ink);
+  --bs-table-hover-bg: var(--wash);
+  --bs-table-hover-color: var(--ink);
+  --bs-table-active-bg: var(--wash-2);
+  --bs-table-active-color: var(--ink);
+  font-size: 14px;
+  > :not(caption) > * > * { padding: 12px 16px; vertical-align: middle; }
+  > thead th {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-2);
+    border-bottom-color: var(--line);
+    white-space: nowrap;
+  }
+  > tbody > tr { transition: background-color var(--dur) var(--ease); }
+}
+.table-bordered > :not(caption) > * > * { border-width: 0 0 1px; }
+
+// ---------- Badges ----------
+.badge {
+  --bs-badge-padding-x: 8px;
+  --bs-badge-padding-y: 4px;
+  --bs-badge-font-size: 12px;
+  --bs-badge-font-weight: 500;
+  --bs-badge-border-radius: var(--r-pill);
+  --bs-badge-color: var(--ink);
+  letter-spacing: .2px;
+  &.bg-primary, &.text-bg-primary, &.bg-dark, &.text-bg-dark { background: var(--ink) !important; color: var(--cream) !important; }
+  &.bg-secondary, &.text-bg-secondary, &.bg-light, &.text-bg-light { background: var(--wash-2) !important; color: var(--ink) !important; }
+  &.bg-success, &.text-bg-success { background: var(--lime) !important; color: #050505 !important; }
+  &.bg-info, &.text-bg-info { background: var(--blue-wash) !important; color: var(--blue) !important; }
+  &.bg-warning, &.text-bg-warning { background: var(--wash-2) !important; color: var(--ink) !important; }
+  &.bg-danger, &.text-bg-danger { background: var(--maroon) !important; color: #fff !important; }
+}
+
+// ---------- Alerts ----------
+.alert {
+  --bs-alert-padding-x: 16px;
+  --bs-alert-padding-y: 12px;
+  --bs-alert-border-radius: var(--r-md);
+  --bs-alert-border-color: transparent;
+  --bs-alert-bg: var(--wash);
+  --bs-alert-color: var(--ink);
+  --bs-alert-link-color: inherit;
+  border: 0;
+  font-size: 14px;
+}
+.alert-danger { --bs-alert-bg: color-mix(in srgb, var(--maroon) 9%, var(--surface)); --bs-alert-color: color-mix(in srgb, var(--maroon) 70%, var(--ink)); }
+.alert-info, .alert-primary { --bs-alert-bg: var(--blue-wash); --bs-alert-color: color-mix(in srgb, var(--blue) 70%, var(--ink)); }
+.alert-success { --bs-alert-bg: color-mix(in srgb, var(--lime) 20%, var(--surface)); --bs-alert-color: var(--ink); }
+.alert-heading { font-size: 15px; font-weight: 600; color: inherit; }
+
+// ---------- Cards, lists, nav ----------
+.card {
+  --bs-card-bg: var(--surface);
+  --bs-card-color: var(--ink);
+  --bs-card-border-color: var(--line-soft);
+  --bs-card-border-radius: var(--r-lg);
+  --bs-card-inner-border-radius: var(--r-lg);
+  --bs-card-cap-bg: transparent;
+  --bs-card-spacer-x: 20px;
+  --bs-card-spacer-y: 20px;
+}
+.card input { margin-bottom: .5em; }
+.list-group {
+  --bs-list-group-bg: transparent;
+  --bs-list-group-color: var(--ink);
+  --bs-list-group-border-color: var(--line-soft);
+  --bs-list-group-border-radius: var(--r-md);
+  --bs-list-group-action-hover-bg: var(--wash);
+  --bs-list-group-action-hover-color: var(--ink);
+  --bs-list-group-action-active-bg: var(--wash-2);
+  --bs-list-group-active-bg: var(--wash-2);
+  --bs-list-group-active-color: var(--ink);
+  --bs-list-group-active-border-color: var(--line-soft);
+  --bs-list-group-item-padding-x: 16px;
+  --bs-list-group-item-padding-y: 12px;
+}
+.nav { --bs-nav-link-color: var(--ink-2); --bs-nav-link-hover-color: var(--ink); }
+.nav-tabs {
+  --bs-nav-tabs-border-color: var(--line-soft);
+  --bs-nav-tabs-link-active-color: var(--ink);
+  --bs-nav-tabs-link-active-bg: transparent;
+  --bs-nav-tabs-link-active-border-color: transparent transparent var(--ink);
+  --bs-nav-tabs-link-hover-border-color: transparent;
+}
+.progress { --bs-progress-bg: var(--wash-2); --bs-progress-bar-bg: var(--blue); --bs-progress-border-radius: var(--r-pill); height: 6px; }
+.tooltip { --bs-tooltip-bg: var(--ink); --bs-tooltip-color: var(--cream); --bs-tooltip-border-radius: var(--r-sm); --bs-tooltip-font-size: 12px; }
+.popover { --bs-popover-bg: var(--surface); --bs-popover-border-color: transparent; --bs-popover-border-radius: var(--r-lg); --bs-popover-box-shadow: var(--shadow-pop); box-shadow: var(--shadow-pop); }
+
+// ---------- Spinner ----------
+.spinner-border { --bs-spinner-border-width: 2px; --bs-spinner-width: 20px; --bs-spinner-height: 20px; color: var(--ink-3); }
+.spinner-border-sm { --bs-spinner-width: 14px; --bs-spinner-height: 14px; }
+.spinner-grow { color: var(--ink-3); }
+
+// ---------- Dark mode bits bootstrap can't express with vars ----------
+@include dark {
+  .btn-close, .form-select { filter: invert(1) hue-rotate(180deg); }
+  .form-select { filter: none; --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23f7f5f2' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e"); }
+}
+
+// ---------- Legacy layout hooks (structure only; Documents styles live in its module) ----------
+.container-fluid { padding-left: 40px; padding-right: 40px; }
+@media (max-width: 767.98px) {
+  .container-fluid { padding-left: 16px; padding-right: 16px; }
+}
+
+canvas {
+  margin: auto;
+  width: auto !important;
+  height: auto !important;
+  max-width: 100%;
+  max-height: calc(100vh - 230px);
+}

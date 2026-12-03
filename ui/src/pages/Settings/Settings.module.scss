@@ -1,0 +1,63 @@
+// Settings hub: title, section list (left column on wide screens, chip tabs on narrow ones), section body.
+
+.page {
+  max-width: 1040px;
+  padding: 40px;
+  color: var(--ink);
+  font-family: var(--font);
+  @media (max-width: 600px) { padding: 24px 16px; }
+}
+.title { font-size: 28px; font-weight: 500; letter-spacing: -.2px; margin: 0 0 28px; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+  @media (max-width: 860px) { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+}
+.body { min-width: 0; max-width: 720px; }
+
+.nav {
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  @media (max-width: 860px) {
+    position: static;
+    flex-direction: row;
+    gap: 8px;
+    margin: 0 -16px;
+    padding: 0 16px 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--nav-gap);
+  height: var(--nav-row-h);
+  padding: 0 var(--nav-pad);
+  border-radius: var(--radius-md);
+  color: var(--row-text);
+  font-size: var(--nav-font);
+  font-weight: var(--nav-weight);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) ease-out, color var(--duration-fast) ease-out;
+  svg { flex: none; width: var(--nav-icon); height: var(--nav-icon); }
+  &:hover { background: var(--row-hover); color: var(--foreground); text-decoration: none; }
+  &:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  &.on { background: var(--row-active); color: var(--foreground); }
+  // Narrow screens: the same links as chip tabs (Admin's pattern).
+  @media (max-width: 860px) {
+    flex: none;
+    gap: 6px;
+    padding: 0 14px;
+    border-radius: var(--r-pill);
+    background: var(--wash);
+    &.on { background: var(--ink); color: var(--cream); }
+  }
+}

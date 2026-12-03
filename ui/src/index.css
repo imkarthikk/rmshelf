@@ -1,0 +1,60 @@
+/* Global base. Tokens: src/tokens.scss. Spec: docs/SHELL_SPEC.md §1. */
+@import "@fontsource-variable/inter";
+
+html {
+  font-size: 13px; /* 1rem = 13px, so rem sizes match SupportWire */
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--foreground);
+  background: var(--background);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*, ::before, ::after { border-color: var(--border); }
+
+h1, h2, h3 { text-wrap: balance; letter-spacing: -0.02em; }
+h1 { letter-spacing: -0.025em; }
+p { text-wrap: pretty; }
+
+::selection { background: var(--primary); color: var(--primary-foreground); }
+
+:focus-visible { outline: 2px solid color-mix(in oklab, var(--ring) 50%, transparent); outline-offset: 1px; }
+
+/* Thin, quiet scrollbars that follow the theme. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent; }
+
+/* Theme reveal (§4): the clip-path animation runs on ::view-transition-new(root). */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --duration-fast: 0.01ms; --duration-normal: 0.01ms; --duration-slow: 0.01ms; }
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+canvas {
+  max-width: 100%;
+}
+
+.transparent-modal .modal-content {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+/* Keep Chrome's yellow autofill wash off search fields. */
+input[type="search"]:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 100px transparent inset;
+  transition: background-color 600000s 0s;
+  -webkit-text-fill-color: inherit;
+}
