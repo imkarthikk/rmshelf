@@ -4,6 +4,7 @@ import { Page, pdfjs } from "react-pdf";
 import { LuArrowLeft, LuChevronDown, LuChevronLeft, LuChevronRight, LuDownload } from "react-icons/lu";
 import { FileX } from "lucide-react";
 import apiservice from "../../services/api.service";
+import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import constants from "../../common/constants";
 import FileTypeIcon from "../../components/FileTypeIcon";
 import { downloadDoc, ownsKeys } from "./FileList";
@@ -11,7 +12,7 @@ import { Button, EmptyState } from "../../components/ui";
 import s from "./Documents.module.scss";
 
 // The worker must match the bundled pdf.js version, so Vite ships it from node_modules.
-pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
 
 const PAD = 24; // stage padding, matches .pdf
 const MAX_W = 880; // readable line length on wide screens
