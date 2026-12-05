@@ -1,6 +1,6 @@
 <p align="center"><img src="ui/public/favicon.svg" width="72" height="72" alt=""></p>
 
-<h1 align="center">rM Shelf</h1>
+<h1 align="center">rM Shelf <sup><kbd>BETA</kbd></sup></h1>
 
 Self-hosted reMarkable cloud, rebuilt in Rust.
 
