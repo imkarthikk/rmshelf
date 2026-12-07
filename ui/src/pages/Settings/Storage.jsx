@@ -10,7 +10,7 @@ import t from "./Storage.module.scss";
 // Provider cards only prefill and derive the stored fields (endpoint, region, pathStyle).
 const PROVIDERS = {
   local: { label: "This server's disk", sub: "Default. Nothing to set up.", icon: LuHardDrive },
-  r2: { label: "Cloudflare R2", sub: "S3-compatible, by Cloudflare", icon: LuCloud, region: "auto", pathStyle: true },
+  r2: { label: "Cloudflare R2", sub: "S3-compatible, by Cloudflare", icon: LuCloud, region: "auto", pathStyle: true, beta: true },
   aws: { label: "Amazon S3", sub: "Any AWS region", icon: LuPackage, region: "us-east-1", pathStyle: false },
   other: { label: "MinIO or other S3", sub: "Any S3-compatible server", icon: LuServer, region: "us-east-1", pathStyle: true },
 };
@@ -482,7 +482,10 @@ export default function Storage() {
                 <input type="radio" name="provider" value={v} checked={form.provider === v} onChange={() => pick(v)} />
                 <span className={t.optIcon} aria-hidden="true"><p.icon size={18} /></span>
                 <span className={t.optText}>
-                  <span>{p.label}</span>
+                  <span className={t.optLabel}>
+                    <span>{p.label}</span>
+                    {p.beta && <span className={t.beta}>Beta</span>}
+                  </span>
                   <small>{p.sub}</small>
                 </span>
                 {v === savedProvider && <span className={t.saved}>Saved</span>}
@@ -490,6 +493,13 @@ export default function Storage() {
             ))}
           </div>
         </fieldset>
+
+        {PROVIDERS[form.provider].beta && (
+          <p className={t.betaNote}>
+            <LuInfo size={14} aria-hidden="true" />
+            <span>R2 is new and less tested than local storage. Keep a backup of the bucket.</span>
+          </p>
+        )}
 
         {s3 ? (
           <div className={t.fields} key={form.provider}>
