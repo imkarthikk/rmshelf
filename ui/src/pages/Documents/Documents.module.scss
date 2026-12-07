@@ -243,16 +243,83 @@ $cols: 40px minmax(0, 1fr) 112px 188px 80px;
   @media (max-width: 560px) { padding: 0 12px 0 8px; gap: 8px; }
 }
 .viewerTitle { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- viewer toolbar ---------- */
+.toolbar {
+  display: flex; align-items: center; gap: 2px; flex: none; height: 46px; padding: 0 16px 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  @media (max-width: 560px) { padding: 0 8px 0 4px; gap: 0; }
+}
+.toolSep { flex: none; width: 1px; height: 18px; margin: 0 8px; background: var(--line); }
+.toolGrow { flex: 1; min-width: 8px; }
+.zoomText {
+  min-width: 42px; text-align: center; font-size: 12.5px; font-weight: 500; color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  @media (max-width: 700px) { display: none; }
+}
 .pager { display: flex; align-items: center; gap: 2px; }
-.pagerText { min-width: 56px; text-align: center; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.stage { flex: 1; min-height: 0; overflow: auto; background: var(--panel); }
-.pdf { display: flex; flex-direction: column; align-items: center; gap: 16px; min-height: 100%; padding: 24px 24px 48px; }
+.pageBox { display: inline-flex; align-items: baseline; gap: 5px; padding: 0 2px; }
+.pageInput {
+  width: 40px; height: 26px; padding: 0 2px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 12.5px;
+  text-align: center; font-variant-numeric: tabular-nums;
+  transition: box-shadow $t, border-color $t;
+  &:hover { border-color: var(--ink-3); }
+  &:focus { outline: none; border-color: transparent; box-shadow: var(--focus); }
+}
+.pageOf { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- rail + stage ---------- */
+.viewerBody { flex: 1; min-height: 0; display: flex; }
+.rail {
+  flex: none; display: flex; flex-direction: column; min-height: 0; width: 124px;
+  border-right: 1px solid var(--line-soft); background: var(--panel);
+  @media (max-width: 760px) { display: none; }
+}
+/* no room for a 124px rail on a phone, so the toggle goes with it rather than sitting dead */
+.railToggle { @media (max-width: 760px) { display: none; } }
+.railScroll {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0 24px;
+  scrollbar-width: thin;
+}
+.thumb {
+  flex: none; width: 84px; padding: 0; border: 0; border-radius: 2px; overflow: hidden; cursor: pointer;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--line-soft), 0 1px 3px rgba(5, 5, 5, .07);
+  transition: box-shadow var(--dur) var(--ease), opacity $t;
+  canvas { display: block; width: 100% !important; height: auto !important; max-height: none; margin: 0; }
+  &:hover { box-shadow: 0 0 0 1px var(--ink-3), 0 2px 8px rgba(5, 5, 5, .12); }
+  &:focus-visible { outline: none; box-shadow: var(--focus); }
+}
+.thumbOn { box-shadow: 0 0 0 2px var(--ink), 0 2px 8px rgba(5, 5, 5, .14); }
+.railNight {
+  background: #0c0d10; border-right-color: rgba(255, 255, 255, .07);
+  .thumb { background: #17181c; box-shadow: 0 0 0 1px rgba(255, 255, 255, .07); }
+  .thumb canvas { filter: invert(1) hue-rotate(180deg); }
+  .thumb:hover { box-shadow: 0 0 0 1px rgba(255, 255, 255, .3); }
+  .thumbOn { box-shadow: 0 0 0 2px rgba(255, 255, 255, .8); }
+}
+
+.stage { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--panel); }
+/* max-content keeps a zoomed page scrollable from its left edge; a plain centred flex row clips it */
+.pdf {
+  display: flex; flex-direction: column; align-items: center; gap: 16px;
+  width: max-content; min-width: 100%; min-height: 100%; padding: 24px 24px 48px;
+}
 /* blank paper until its canvas paints, so lazy pages never flash */
 .pageSlot {
   flex: none; background: #fff; border-radius: 2px; overflow: hidden;
   box-shadow: 0 0 0 1px var(--line-soft), 0 1px 2px rgba(5, 5, 5, .06), 0 12px 40px rgba(5, 5, 5, .10);
   /* beats the global canvas rule (App.scss, made for screen share) so the page fills its paper */
   canvas { display: block; width: 100% !important; height: auto !important; max-height: none; margin: 0; }
+}
+/* dark paper: one filter turns white paper black and black ink white, and keeps colours sane */
+.stageNight { background: #0f1013; }
+.nightPaper {
+  .pageSlot { background: #17181c; box-shadow: 0 0 0 1px rgba(255, 255, 255, .07), 0 12px 40px rgba(0, 0, 0, .55); }
+  .pageSlot canvas { filter: invert(1) hue-rotate(180deg); }
+  .pageSkeleton { background: #1c1d22; }
 }
 .pageSkeleton { width: min(560px, 70%); aspect-ratio: 3 / 4; border-radius: 2px; background: var(--wash-2); animation: pulse 1.4s ease-in-out infinite; }
 .epubWrap { display: flex; justify-content: center; height: 100%; padding: 24px 24px 0; @media (max-width: 560px) { padding: 12px 12px 0; } }
