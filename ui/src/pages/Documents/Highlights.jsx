@@ -319,33 +319,54 @@ function index(doc) {
   return { text, at };
 }
 
-/** Finds each tablet passage in the book. Returns the items with a `cfi` (or null when not found). */
+/**
+ * Finds each tablet passage in the book. Items come in tablet order (page, then position on the
+ * page), so each search starts where the previous passage starts: a short one like a single word
+ * lands next to its neighbours, not at its first use in the book. Returns the items with a `cfi`
+ * (or null when the book does not have the text).
+ */
 export async function locate(book, items) {
-  const out = items.map((h) => ({ ...h, cfi: null, needle: [...h.text].map(fold).join("").replace(/ /g, "") }));
-  let left = out.filter((h) => h.needle.length >= 3);
-  for (const section of book.spine.spineItems) {
-    if (!left.length) break;
-    try {
-      await section.load(book.load.bind(book));
-      const { text, at } = index(section.document);
-      for (const h of left) {
-        const i = text.indexOf(h.needle);
-        if (i < 0) continue;
-        const [sn, so] = at[i];
-        const [en, eo] = at[i + h.needle.length - 1];
-        const r = section.document.createRange();
-        r.setStart(sn, so);
-        r.setEnd(en, eo + 1);
-        h.cfi = section.cfiFromRange(r);
+  const sections = book.spine.spineItems;
+  const texts = new Map(); // section index -> index(), loaded once
+  const textOf = async (i) => {
+    if (!texts.has(i)) {
+      try {
+        await sections[i].load(book.load.bind(book));
+        texts.set(i, index(sections[i].document));
+      } catch {
+        texts.set(i, { text: "", at: [] }); // an unreadable chapter: nothing matches in it
       }
-      left = left.filter((h) => !h.cfi);
-    } catch {
-      // an unreadable chapter: its passages stay unmatched
-    } finally {
-      section.unload();
     }
+    return texts.get(i);
+  };
+  const find = async (needle, from) => {
+    for (let i = from.section; i < sections.length; i++) {
+      const at = (await textOf(i)).text.indexOf(needle, i === from.section ? from.at : 0);
+      if (at >= 0) return { section: i, at };
+    }
+    return null;
+  };
+  let cursor = { section: 0, at: 0 };
+  const out = [];
+  try {
+    for (const h of items) {
+      const needle = [...h.text].map(fold).join("").replace(/ /g, "");
+      const hit = needle.length >= 3 ? (await find(needle, cursor)) || (await find(needle, { section: 0, at: 0 })) : null;
+      if (!hit) { out.push({ ...h, cfi: null }); continue; }
+      cursor = hit;
+      const { at } = texts.get(hit.section);
+      const [sn, so] = at[hit.at];
+      const [en, eo] = at[hit.at + needle.length - 1];
+      const doc = sections[hit.section].document;
+      const r = doc.createRange();
+      r.setStart(sn, so);
+      r.setEnd(en, eo + 1);
+      out.push({ ...h, cfi: sections[hit.section].cfiFromRange(r) });
+    }
+  } finally {
+    texts.forEach((_, i) => sections[i].unload());
   }
-  return out.map(({ needle, ...h }) => h);
+  return out;
 }
 
 /** Paints matched tablet passages: a faint tint with a solid underline, unlike web highlights. */

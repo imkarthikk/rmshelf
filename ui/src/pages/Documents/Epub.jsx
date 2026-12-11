@@ -124,7 +124,14 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
       // continuous manager loses its place on jumps; upgrade when epubjs fixes its prepend counter.
       flow: flow === "scrolled" ? "scrolled-doc" : "paginated",
     });
-    r.hooks.content.register((c) => paint(c, css.current));
+    // Marks are laid out when a chapter is first drawn, before our type is applied: lay them out
+    // again once the type (and its webfonts) settle, and after every move.
+    r.hooks.content.register((c) => {
+      paint(c, css.current);
+      requestAnimationFrame(() => relayMarks(r));
+      c.document.fonts?.ready.then(() => relayMarks(r));
+    });
+    r.on("rendered", () => requestAnimationFrame(() => relayMarks(r)));
     setRendition(r);
     r.on("relocated", (l) => {
       where.current = l.start.cfi;
@@ -161,6 +168,7 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
     if (!rendition) return;
     rendition.getContents().forEach((c) => paint(c, css.current));
     reflow.current?.();
+    requestAnimationFrame(() => relayMarks(rendition));
   }, [rendition, theme, fontSize, leading]);
 
   // ---- highlights
@@ -395,3 +403,8 @@ function paint(contents, css) {
   sheet.replaceSync(css);
 }
 
+
+// marks-pane only re-measures when the iframe changes size, not when the text inside re-flows.
+function relayMarks(r) {
+  r.manager?.views?.all().forEach((v) => v.pane?.render());
+}

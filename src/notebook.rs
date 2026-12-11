@@ -277,18 +277,22 @@ fn glyph(r: &mut Rd) -> Option<Glyph> {
     (!g.text.trim().is_empty()).then_some(g)
 }
 
-/// Tablet highlights of one page as (text, colour name), lines of one highlight merged: the
-/// tablet writes a multi-line selection as one item per line, back to back in the text.
+/// Tablet highlights of one page as (text, colour name) in text order, lines of one highlight
+/// merged: the tablet writes a multi-line selection as one item per line, back to back in the text.
 pub fn highlights(b: &[u8]) -> Vec<(String, &'static str)> {
     let mut gs = page(b).map(|p| p.glyphs).unwrap_or_default();
     gs.sort_by_key(|g| g.start.unwrap_or(u32::MAX));
     let mut out: Vec<(Glyph, &str)> = vec![];
     for g in gs {
         let name = color_name(g.color);
-        if let Some((p, pn)) = out.last_mut() {
-            let touches =
-                matches!((p.start, g.start), (Some(a), Some(b)) if b >= a && b <= a + p.len + 2);
-            if touches && *pn == name {
+        // A highlight over another colour is its own highlight, so only merge into the
+        // latest one of the same colour (a pink line, a yellow word, then the pink's next line).
+        if let Some((p, _)) = out.iter_mut().rev().find(|(_, n)| *n == name) {
+            let (a, b) = (p.start.unwrap_or(u32::MAX), g.start.unwrap_or(u32::MAX));
+            if p.start.is_some() && g.start.is_some() && b >= a && b + g.len <= a + p.len {
+                continue; // the same range written twice
+            }
+            if p.start.is_some() && g.start.is_some() && b >= a && b <= a + p.len + 2 {
                 let gap = if p.text.ends_with(char::is_whitespace) {
                     ""
                 } else {
@@ -795,6 +799,7 @@ pub(crate) mod tests {
             let mut rects = vec![1];
             rects.extend([0u8; 32]);
             sb(&mut item, 6, &rects);
+            item.extend([10 << 4 | 4, 1, 0, 0, 0, 0xff]); // firmware 3.30 ends the value like this
             sb(&mut blk, 6, &item);
         }
         (3, blk)
@@ -828,6 +833,32 @@ pub(crate) mod tests {
         t[HEADER_LEN..HEADER_LEN + 4].copy_from_slice(&(n as u32).to_le_bytes());
         assert!(highlights(&t).is_empty());
         assert!(highlights(b"not a page").is_empty());
+    }
+
+    /// The shape of a real firmware 3.30 page: a deleted item, a yellow word, then a pink
+    /// two-line highlight over it and a second pink two-line highlight further on.
+    #[test]
+    fn merges_lines_per_colour_around_an_overlapping_highlight() {
+        let f = file(&[
+            glyph_block(0, 0, 3, None),
+            glyph_block(70, 4, 3, Some("tide")),
+            glyph_block(41, 27, 5, Some("the lamp was trimmed at")),
+            glyph_block(70, 4, 5, Some("tide")),
+            glyph_block(412, 35, 5, Some("the keeper kept a ledger of")),
+            glyph_block(449, 56, 5, Some("small things")),
+            glyph_block(449, 56, 5, Some("small things")), // written twice
+        ]);
+        assert_eq!(
+            highlights(&f),
+            [
+                ("the lamp was trimmed at tide".to_string(), "pink"),
+                ("tide".to_string(), "yellow"),
+                (
+                    "the keeper kept a ledger of small things".to_string(),
+                    "pink"
+                ),
+            ]
+        );
     }
 
     #[test]
