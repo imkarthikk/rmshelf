@@ -81,17 +81,20 @@ export default function FileView({ file, parent, onOpen }) {
   const dpr = zoom > 1.5 ? 1 : DPR; // a 200% canvas at 2x is far more memory than the eye needs
 
   useEffect(() => {
+    if (epub) return undefined; // an EPUB has no stage to measure
     const ro = new ResizeObserver(([e]) => setFit(Math.min(Math.floor(e.contentRect.width) - 2 * PAD, MAX_W)));
     ro.observe(stage.current);
     return () => ro.disconnect();
-  }, []);
+  }, [epub]);
 
   useEffect(() => {
     setRatios([]);
     setPage(1);
     setNear([1, 2]);
-    stage.current.scrollTop = 0;
-    stage.current.scrollLeft = 0;
+    if (stage.current) {
+      stage.current.scrollTop = 0;
+      stage.current.scrollLeft = 0;
+    }
   }, [file.id]);
 
   useEffect(() => {
