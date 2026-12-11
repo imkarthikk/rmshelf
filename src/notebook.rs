@@ -435,22 +435,45 @@ fn wrap(t: &Text) -> Vec<String> {
     out
 }
 
+/// The WinAnsiEncoding byte for `c`, if the built-in fonts have it.
+pub(crate) fn winansi(c: char) -> Option<u8> {
+    Some(match c {
+        ' '..='~' | '\u{a0}'..='\u{ff}' => c as u32 as u8,
+        '\u{20ac}' => 0x80,
+        '\u{201a}' => 0x82,
+        '\u{0192}' => 0x83,
+        '\u{201e}' => 0x84,
+        '\u{2026}' => 0x85,
+        '\u{2020}' => 0x86,
+        '\u{2021}' => 0x87,
+        '\u{02c6}' => 0x88,
+        '\u{2030}' => 0x89,
+        '\u{0160}' => 0x8a,
+        '\u{2039}' => 0x8b,
+        '\u{0152}' => 0x8c,
+        '\u{017d}' => 0x8e,
+        '\u{2018}' => 0x91,
+        '\u{2019}' => 0x92,
+        '\u{201c}' => 0x93,
+        '\u{201d}' => 0x94,
+        '\u{2022}' => 0x95,
+        '\u{2013}' => 0x96,
+        '\u{2014}' => 0x97,
+        '\u{02dc}' => 0x98,
+        '\u{2122}' => 0x99,
+        '\u{0161}' => 0x9a,
+        '\u{203a}' => 0x9b,
+        '\u{0153}' => 0x9c,
+        '\u{017e}' => 0x9e,
+        '\u{0178}' => 0x9f,
+        _ => return None,
+    })
+}
+
 /// A PDF string literal in WinAnsiEncoding; glyphs outside it are dropped.
-fn pdf_str(s: &str) -> String {
+pub(crate) fn pdf_str(s: &str) -> String {
     let mut o = String::from("(");
-    for c in s.chars() {
-        let b = match c {
-            '\u{2018}' => 0x91,
-            '\u{2019}' => 0x92,
-            '\u{201c}' => 0x93,
-            '\u{201d}' => 0x94,
-            '\u{2022}' => 0x95,
-            '\u{2013}' => 0x96,
-            '\u{2014}' => 0x97,
-            '\u{2026}' => 0x85,
-            ' '..='~' | '\u{a0}'..='\u{ff}' => c as u32 as u8,
-            _ => continue,
-        };
+    for b in s.chars().filter_map(winansi) {
         match b {
             b'(' | b')' | b'\\' => o.extend(['\\', b as char]),
             0x80.. => o += &format!("\\{b:03o}"),
@@ -514,13 +537,7 @@ fn rgb(s: &Stroke) -> (f32, f32, f32) {
 
 /// One PDF page per entry, with its template name; `None` is a page that was never written on.
 pub fn pdf(pages: &[(Option<Page>, String)]) -> Vec<u8> {
-    let mut objs: Vec<Vec<u8>> = vec![
-        vec![],
-        vec![],
-        b"<</Type/ExtGState/CA 0.35>>".to_vec(),
-        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_vec(),
-    ];
-    let mut kids = vec![];
+    let mut pages_out = vec![];
     let blank = Page::default();
     for (p, tpl) in pages {
         let p = p.as_ref().unwrap_or(&blank);
@@ -562,6 +579,25 @@ pub fn pdf(pages: &[(Option<Page>, String)]) -> Vec<u8> {
             c += if s.pts.len() == 1 { "h S" } else { "S" };
             c += if hl { " Q\n" } else { "\n" };
         }
+        pages_out.push((c, W * PT, h * PT));
+    }
+    write(
+        vec![
+            b"<</Type/ExtGState/CA 0.35>>".to_vec(),
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_vec(),
+        ],
+        "<</ExtGState<</A 3 0 R>>/Font<</F1 4 0 R>>>>",
+        pages_out,
+    )
+}
+
+/// A whole PDF: catalog, page tree, `shared` objects (numbered from 3, for `res` to name), then one
+/// compressed content stream and page per (content, width, height) in points.
+pub(crate) fn write(shared: Vec<Vec<u8>>, res: &str, pages: Vec<(String, f32, f32)>) -> Vec<u8> {
+    let mut objs: Vec<Vec<u8>> = vec![vec![], vec![]];
+    objs.extend(shared);
+    let mut kids = vec![];
+    for (c, w, h) in pages {
         let mut z = ZlibEncoder::new(vec![], Compression::default());
         z.write_all(c.as_bytes()).expect("write to Vec");
         let z = z.finish().expect("write to Vec");
@@ -572,9 +608,7 @@ pub fn pdf(pages: &[(Option<Page>, String)]) -> Vec<u8> {
         objs.push(stream);
         objs.push(
             format!(
-                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 {:.1} {:.1}]/Contents {n} 0 R/Resources<</ExtGState<</A 3 0 R>>/Font<</F1 4 0 R>>>>>>",
-                W * PT,
-                h * PT
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 {w:.1} {h:.1}]/Contents {n} 0 R/Resources{res}>>"
             )
             .into_bytes(),
         );

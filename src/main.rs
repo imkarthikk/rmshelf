@@ -8,6 +8,7 @@ mod embed;
 #[allow(dead_code)] // scaffold, not wired into blob I/O yet
 mod encryption;
 mod headers;
+mod highlights;
 mod integrations;
 #[cfg(test)]
 mod integrations_tests;
