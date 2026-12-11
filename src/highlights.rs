@@ -357,6 +357,8 @@ fn switch(k: &str) -> bool {
 }
 /// Off by default: routes 404 and no hook runs.
 static ON: LazyLock<bool> = LazyLock::new(|| switch("HIGHLIGHTS_PDF"));
+/// Refresh sent PDFs after a tablet sync. Needs HIGHLIGHTS_PDF too.
+static AUTO: LazyLock<bool> = LazyLock::new(|| *ON && switch("HIGHLIGHTS_PDF_AUTO"));
 /// One send at a time: a double press or a press during a refresh never makes two PDFs or folders.
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const FOLDER: &str = "Highlights";
@@ -710,6 +712,52 @@ pub async fn post(
     Ok(Json(json!({"status": status, "id": id, "folder": FOLDER})).into_response())
 }
 
+// ---------- automatic refresh (behind HIGHLIGHTS_PDF_AUTO) ----------
+
+const DEBOUNCE: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 50 } else { 30_000 });
+type Pending = std::sync::Mutex<std::collections::HashMap<String, u64>>;
+static PENDING: LazyLock<Pending> = LazyLock::new(Default::default);
+
+/// Called when a tablet says it finished a sync. After a quiet spell, refreshes the PDF of every book
+/// whose doc changed since its PDF was made. In the background; failures only log. The server's own
+/// commits never come through here, and a refresh that changes nothing commits nothing, so a sync
+/// the tablet makes to fetch a refreshed PDF ends there.
+pub fn on_sync(st: &St, uid: &str) {
+    if !*AUTO {
+        return;
+    }
+    let n = {
+        let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        let n = p.entry(uid.into()).or_default();
+        *n += 1;
+        *n
+    };
+    let (st, uid) = (st.clone(), uid.to_string());
+    tokio::spawn(async move {
+        tokio::time::sleep(DEBOUNCE).await;
+        if PENDING.lock().unwrap_or_else(|e| e.into_inner()).get(&uid) != Some(&n) {
+            return; // a later sync restarted the wait
+        }
+        if let Err(e) = refresh(&st, &uid).await {
+            tracing::warn!("highlights pdf refresh for {uid} failed: {}", e.status());
+        }
+    });
+}
+
+async fn refresh(st: &St, uid: &str) -> Result<(), Response> {
+    let (root, _) = sync::root_entries(st, uid).await?;
+    for (epub, seen) in st.db.hl_pdfs_live(uid).map_err(e500)? {
+        if root.iter().any(|e| e.name == epub && e.hash != seen) {
+            match send(st, uid, &epub, false).await {
+                Ok(s) => tracing::info!("highlights pdf {uid}/{epub}: {s:?}"),
+                Err(e) => tracing::warn!("highlights pdf {uid}/{epub}: {}", e.status()),
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -908,6 +956,8 @@ mod tests {
         book(&u, &a).await;
         assert_eq!(u.req("GET", PDF, &a, "").await.status, 404);
         assert_eq!(u.req("POST", PDF, &a, "").await.status, 404);
+        on_sync(&u.st, "a@x"); // a no-op: nothing is spawned
+        assert!(PENDING.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1188,5 +1238,115 @@ mod tests {
             unescape("a &amp; b &#233; &#x2014; &bogus; & c"),
             "a & b \u{e9} \u{2014} &bogus; & c"
         );
+    }
+
+    /// A tablet user token for `uid`, as the device endpoints take it.
+    fn device_token(uid: &str) -> String {
+        let p = json!({"UserID": uid, "IsSocial": false, "Connection": "", "Name": "", "NickName": "",
+            "GivenName": "", "FamilyName": "", "Email": uid, "EmailVerified": true, "CreatedAt": "", "UpdatedAt": ""});
+        let t = now().as_secs() as i64;
+        crate::auth::mint(
+            crate::test_util_ui::SECRET,
+            &json!({"auth0-profile": p, "device-id": "rm2", "scopes": "sync15", "version": 10, "level": "",
+                "tectonic": "", "exp": t + 3600, "jti": "", "iat": t, "iss": "", "nbf": t, "sub": uid}),
+        )
+    }
+
+    #[tokio::test]
+    async fn tablet_syncs_refresh_a_changed_book_once_and_never_loop() {
+        if !in_child(
+            "highlights::tests::tablet_syncs_refresh_a_changed_book_once_and_never_loop",
+            &[("HIGHLIGHTS_PDF", "true"), ("HIGHLIGHTS_PDF_AUTO", "true")],
+        ) {
+            return;
+        }
+        let u = ui();
+        u.register("a@x", "p").await;
+        let a = u.session("a@x", "p").await;
+        book(&u, &a).await;
+        let bearer = format!("Bearer {}", device_token("a@x"));
+        let synced = || async {
+            for path in ["/sync/v2/sync-complete", "/api/v1/sync-complete"] {
+                let r = u
+                    .call(
+                        "POST",
+                        path,
+                        &crate::test_util_ui::ip(),
+                        &[("authorization", &bearer)],
+                        "{}",
+                    )
+                    .await;
+                assert_eq!(r.status, 200, "{path}: {}", r.body);
+            }
+            tokio::time::sleep(DEBOUNCE * 6).await;
+        };
+        let generation = || u.st.db.root("a@x").unwrap().unwrap().1;
+
+        synced().await;
+        assert!(
+            u.st.db.hl_pdf("a@x", "eb1").unwrap().is_none(),
+            "never sent: never made"
+        );
+        let id = u.req("POST", PDF, &a, "").await.json()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let g = generation();
+        synced().await; // the tablet fetches the new PDF and says so
+        assert_eq!(
+            generation(),
+            g,
+            "the book did not change: no commit, no loop"
+        );
+
+        // a new highlight on the tablet: the book's entry changes
+        let st = &u.st;
+        crate::sync::commit(st, "a@x", "rm2", |mut es| async move {
+            let i = es.iter().position(|e| e.name == "eb1").unwrap();
+            let mut fs = crate::sync::parse(&blobs::read(st, "a@x", &es[i].hash).await?).unwrap();
+            let rm = file(&[
+                glyph_block(5, 9, 6, Some("the water")),
+                glyph_block(40, 4, 5, Some("rocks")),
+            ]);
+            let f = fs.iter_mut().find(|f| f.name == "eb1/p2.rm").unwrap();
+            *f = crate::sync::file_entry(st, "a@x", "eb1/p2.rm", rm)
+                .await
+                .unwrap();
+            es[i] = crate::sync::write_doc(st, "a@x", "eb1", fs).await.unwrap();
+            Ok(es)
+        })
+        .await
+        .unwrap();
+        let before = pdf_of(&u, &a, &id).await;
+        let g = generation();
+        synced().await;
+        assert_eq!(generation(), g + 1, "one refresh for the two sync calls");
+        assert_ne!(pdf_of(&u, &a, &id).await, before);
+        for _ in 0..2 {
+            synced().await;
+            assert_eq!(
+                generation(),
+                g + 1,
+                "its own commit does not trigger another"
+            );
+        }
+        // opened on the tablet (the entry changes, the highlights do not): nothing to write
+        let st = &u.st;
+        crate::sync::commit(st, "a@x", "rm2", |mut es| async move {
+            let i = es.iter().position(|e| e.name == "eb1").unwrap();
+            let mut fs = crate::sync::parse(&blobs::read(st, "a@x", &es[i].hash).await?).unwrap();
+            fs.push(
+                crate::sync::file_entry(st, "a@x", "eb1.pagedata", "x")
+                    .await
+                    .unwrap(),
+            );
+            es[i] = crate::sync::write_doc(st, "a@x", "eb1", fs).await.unwrap();
+            Ok(es)
+        })
+        .await
+        .unwrap();
+        let g = generation();
+        synced().await;
+        assert_eq!(generation(), g, "same digest: no-op");
     }
 }

@@ -468,12 +468,14 @@ async fn sync_complete_v2(State(st): State<St>, u: DevUser, body: Bytes) -> Resp
     if let Err(e) = serde_json::from_slice::<Value>(&body) {
         return err_json(400, e);
     }
+    crate::highlights::on_sync(&st, &u.uid);
     json_bytes(
         json!({"id": notifications::sync_complete(&st, &u.uid, &u.device_id), "generation": 0}),
     )
 }
 
 async fn sync_complete_v1(State(st): State<St>, u: DevUser) -> Response {
+    crate::highlights::on_sync(&st, &u.uid);
     json_bytes(
         json!({"id": notifications::sync_complete(&st, &u.uid, &u.device_id), "generation": 0}),
     )
