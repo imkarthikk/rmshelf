@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS reading_positions(user_id TEXT NOT NULL, doc_id TEXT 
 CREATE TABLE IF NOT EXISTS highlights(id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, doc_id TEXT NOT NULL,
   cfi TEXT NOT NULL, text TEXT NOT NULL, color TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS highlights_doc ON highlights(user_id, doc_id);
+CREATE TABLE IF NOT EXISTS highlight_pdfs(user_id TEXT NOT NULL, epub_id TEXT NOT NULL, pdf_id TEXT NOT NULL,
+  digest TEXT NOT NULL, epub_hash TEXT NOT NULL DEFAULT '', gone INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL,
+  PRIMARY KEY(user_id, epub_id));
 ";
 
 fn row_user(r: &rusqlite::Row) -> Result<User> {

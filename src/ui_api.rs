@@ -47,6 +47,10 @@ pub fn routes() -> Router<St> {
             axum::routing::put(crate::reading::edit_highlight)
                 .delete(crate::reading::remove_highlight),
         )
+        .route(
+            "/ui/api/documents/{id}/highlights/pdf",
+            get(crate::highlights::status).post(crate::highlights::post),
+        )
         .route("/ui/api/folders", post(new_folder))
         .route("/ui/api/newcode", get(newcode))
         .route("/ui/api/stats", get(stats))

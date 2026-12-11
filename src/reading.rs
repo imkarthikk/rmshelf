@@ -58,11 +58,11 @@ impl Db {
 }
 
 pub struct Highlight {
-    id: i64,
-    cfi: String,
-    text: String,
-    color: String,
-    note: String,
+    pub id: i64,
+    pub cfi: String,
+    pub text: String,
+    pub color: String,
+    pub note: String,
     created: String,
 }
 
@@ -253,7 +253,6 @@ pub async fn put_position(State(st): State<St>, w: WebUser, Path(id): Path<Strin
 /// Highlights made on the tablet, read from the doc's per-page `.rm` files: `[{page, text, color}]`
 /// in page order. Read-only: nothing is ever written back.
 pub async fn tablet_highlights(State(st): State<St>, w: WebUser, Path(id): Path<String>) -> R {
-    use futures::StreamExt;
     check_doc(&id)?;
     let (root, _) = crate::sync::root_entries(&st, &w.uid).await?;
     let e = root
@@ -262,8 +261,24 @@ pub async fn tablet_highlights(State(st): State<St>, w: WebUser, Path(id): Path<
         .ok_or_else(|| err_json(404, "document not found"))?;
     let files =
         crate::sync::parse(&crate::blobs::read(&st, &w.uid, &e.hash).await?).map_err(e500)?;
+    let out: Vec<Value> = tablet_list(&st, &w.uid, &id, &files)
+        .await?
+        .into_iter()
+        .map(|(n, text, color)| json!({"page": n, "text": text, "color": color}))
+        .collect();
+    Ok(Json(out).into_response())
+}
+
+/// (page, text, colour) of every tablet highlight in doc `id`, whose index lists `files`.
+pub async fn tablet_list(
+    st: &St,
+    uid: &str,
+    id: &str,
+    files: &[crate::sync::Entry],
+) -> Result<Vec<(usize, String, &'static str)>, Response> {
+    use futures::StreamExt;
     let ids = match files.iter().find(|f| f.name.ends_with(".content")) {
-        Some(f) => crate::notebook::page_ids(&crate::blobs::read(&st, &w.uid, &f.hash).await?),
+        Some(f) => crate::notebook::page_ids(&crate::blobs::read(st, uid, &f.hash).await?),
         None => vec![],
     };
     // only pages the tablet wrote on have a .rm file
@@ -278,10 +293,9 @@ pub async fn tablet_highlights(State(st): State<St>, w: WebUser, Path(id): Path<
                 .map(|f| (n + 1, f.hash.clone()))
         })
         .collect();
-    let (stref, uid) = (&st, &w.uid);
     let pages = futures::stream::iter(wanted)
         .map(|(n, h)| async move {
-            crate::blobs::read(stref, uid, &h)
+            crate::blobs::read(st, uid, &h)
                 .await
                 .map(|b| (n, crate::notebook::highlights(&b)))
         })
@@ -291,10 +305,7 @@ pub async fn tablet_highlights(State(st): State<St>, w: WebUser, Path(id): Path<
     let mut out = vec![];
     for p in pages {
         let (n, hs) = p?;
-        out.extend(
-            hs.into_iter()
-                .map(|(text, color)| json!({"page": n, "text": text, "color": color})),
-        );
+        out.extend(hs.into_iter().map(|(text, color)| (n, text, color)));
     }
-    Ok(Json(out).into_response())
+    Ok(out)
 }
