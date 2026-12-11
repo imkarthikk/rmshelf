@@ -132,6 +132,7 @@ export default function FileView({ file, parent, onOpen }) {
   // One pass per frame: the page under the top third is current; pages within a screen stay rendered.
   useEffect(() => {
     const el = stage.current;
+    if (!el) return undefined; // EPUB: no stage
     let raf = 0;
     const measure = () => {
       const top = el.getBoundingClientRect().top, h = el.clientHeight;
