@@ -6,6 +6,7 @@ import constants from "../../common/constants";
 import Tree from "./Tree";
 import Folder from "./Folder";
 import { useImportProgress, ImportBanner } from "./ImportProgress";
+import { readPrefs, savePrefs } from "./viewPrefs";
 import s from "./Documents.module.scss";
 
 // pdf.js is most of this page's JS, and the list never needs it.
@@ -111,6 +112,12 @@ export default function Documents() {
 
   const open = useCallback((id) => history.push(id === "root" ? "/documents" : `/documents/${id}`), [history]);
 
+  // The viewer can fold the Folders column away for a wider page; the list always keeps it.
+  const [folders, setFolders] = useState(() => readPrefs().folders !== false);
+  const toggleFolders = useCallback(() => setFolders((v) => { savePrefs({ folders: !v }); return !v; }), []);
+  const viewing = !results && current && !current.isFolder;
+  const wide = viewing && !folders;
+
 
   const move = async (ids, parentId) => {
     const nodes = ids
@@ -130,15 +137,15 @@ export default function Documents() {
   };
 
   return (
-    <div className={s.page}>
-      <aside className={s.treePanel} aria-label="Folders">
+    <div className={`${s.page} ${wide ? s.pageWide : ""}`}>
+      <aside className={s.treePanel} aria-label="Folders" inert={wide ? "" : undefined} aria-hidden={wide || undefined}>
         <Tree roots={roots} currentId={results ? null : current && !current.isFolder ? index[itemId].parentId : itemId} trailIds={trail.map((n) => n.id)} onOpen={open} onMove={move} />
       </aside>
       {results ? (
         <Folder key="search" folder={results} trail={[results]} index={index} isInside={isInside} onOpen={open} onMove={move} refresh={refresh} shift={shift} />
       ) : current && !current.isFolder ? (
         <Suspense fallback={null}>
-          <File file={current} parent={trail[trail.length - 2]} onOpen={open} />
+          <File file={current} parent={trail[trail.length - 2]} onOpen={open} folders={folders} onFolders={toggleFolders} />
         </Suspense>
       ) : (
         <Folder

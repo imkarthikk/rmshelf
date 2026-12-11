@@ -10,7 +10,13 @@ $t: var(--dur) var(--ease);
   color: var(--ink);
   background: var(--surface);
   @media (max-width: 767px) { grid-template-columns: minmax(0, 1fr); }
+  transition: grid-template-columns var(--duration-slow) var(--ease-out-snappy);
+  @media (prefers-reduced-motion: reduce) { transition: none; }
 }
+/* the viewer with the Folders column folded away: the column slides shut, the page takes the room */
+.pageWide { grid-template-columns: 0 minmax(0, 1fr); .treePanel { border-right-width: 0; overflow: hidden; } }
+/* the tree never shows on a phone, so neither does its toggle */
+.foldersToggle { @media (max-width: 767px) { display: none !important; } }
 
 .page button, .picker button { font-family: inherit; }
 

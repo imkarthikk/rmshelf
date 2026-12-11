@@ -4,6 +4,7 @@ import { Page, pdfjs } from "react-pdf";
 import {
   LuArrowLeft, LuChevronDown, LuChevronLeft, LuChevronRight, LuDownload, LuMaximize,
   LuMinus, LuMoon, LuPanelLeftClose, LuPanelLeftOpen, LuPlus, LuRotateCw, LuSun,
+  LuFolderClosed, LuFolderOpen,
 } from "react-icons/lu";
 import { FileX } from "lucide-react";
 import apiservice from "../../services/api.service";
@@ -12,6 +13,7 @@ import constants from "../../common/constants";
 import FileTypeIcon from "../../components/FileTypeIcon";
 import { downloadDoc, ownsKeys } from "./FileList";
 import { Button, EmptyState } from "../../components/ui";
+import { readPrefs, savePrefs } from "./viewPrefs";
 import s from "./Documents.module.scss";
 
 // The worker must match the bundled pdf.js version, so Vite ships it from node_modules.
@@ -23,7 +25,6 @@ const DPR = Math.min(window.devicePixelRatio || 1, 2); // sharper than 2x costs 
 const QUICK = 3; // notebook pages the server renders first, while it builds the whole PDF
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2]; // 100% is fit to width
 const THUMB = 84; // rail thumbnail width
-const VIEW_KEY = "rmshelf.viewer";
 
 // Parsed documents by file version (last 4), so going back to a file skips the download and the parse.
 const docs = new Map();
@@ -42,16 +43,13 @@ function loadPdf(url) {
 
 // Zoom, rotation, night paper and the rail stay as they were for the next document.
 const DEFAULTS = { zoom: 1, rotate: 0, night: false, rail: true };
-function readView() {
-  try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(VIEW_KEY) || "{}") };
-  } catch {
-    return DEFAULTS;
-  }
-}
+const readView = () => ({ ...DEFAULTS, ...readPrefs() });
 const noMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export default function FileView({ file, parent, onOpen }) {
+// "[" folds the Folders column away (Cmd+B and Cmd+K belong to the app shell).
+export const isFoldersKey = (e) => e.key === "[" && !e.metaKey && !e.ctrlKey && !e.altKey;
+
+export default function FileView({ file, parent, onOpen, folders, onFolders }) {
   const epub = file.type === "epub";
   const [ratios, setRatios] = useState([]); // height / width per page, unrotated
   const [page, setPage] = useState(1);
@@ -67,13 +65,7 @@ export default function FileView({ file, parent, onOpen }) {
 
   const { zoom, rotate, night, rail: railOpen } = view;
   const set = (k, v) => setView((o) => ({ ...o, [k]: v }));
-  useEffect(() => {
-    try {
-      localStorage.setItem(VIEW_KEY, JSON.stringify(view));
-    } catch {
-      // private mode: the viewer just forgets
-    }
-  }, [view]);
+  useEffect(() => savePrefs({ zoom, rotate, night, rail: railOpen }), [zoom, rotate, night, railOpen]);
 
   const swap = rotate % 180 !== 0; // a quarter turn swaps the page's shape
   const shape = useCallback((r) => (swap ? 1 / r : r), [swap]);
@@ -164,15 +156,17 @@ export default function FileView({ file, parent, onOpen }) {
   }, [page, railOpen]);
 
   useEffect(() => {
+    if (epub) return undefined; // the EPUB reader binds its own keys
     const onKey = (e) => {
       if (ownsKeys(e)) return;
       if (e.key === "ArrowLeft") goTo(page - 1);
       if (e.key === "ArrowRight") goTo(page + 1);
       if (e.key === "Escape" && parent) onOpen(parent.id);
+      if (isFoldersKey(e)) onFolders?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [page, goTo, parent, onOpen]);
+  }, [page, goTo, parent, onOpen, onFolders, epub]);
 
   const step = (dir) => {
     const i = ZOOMS.indexOf(zoom);
@@ -181,7 +175,7 @@ export default function FileView({ file, parent, onOpen }) {
   };
 
   // Notebooks and PDFs share one viewer; an EPUB reflows and has no pages to thumb through.
-  if (epub) return <EpubDocument file={file} parent={parent} onOpen={onOpen} />;
+  if (epub) return <EpubDocument file={file} parent={parent} onOpen={onOpen} folders={folders} onFolders={onFolders} />;
 
   const src = (n) => (pdf.quick && n <= pdf.quick.numPages ? pdf.quick : pdf.full);
   const body = (
@@ -227,7 +221,7 @@ export default function FileView({ file, parent, onOpen }) {
 
   return (
     <section className={s.viewer} aria-label={file.name}>
-      <Head file={file} parent={parent} onOpen={onOpen} />
+      <Head file={file} parent={parent} onOpen={onOpen} folders={folders} onFolders={onFolders} />
       <div className={s.toolbar} role="toolbar" aria-label="Viewer">
         <button type="button" className={`${s.iconBtn} ${s.railToggle}`} aria-pressed={railOpen}
           aria-label={railOpen ? "Hide page thumbnails" : "Show page thumbnails"}
@@ -284,9 +278,16 @@ export default function FileView({ file, parent, onOpen }) {
 }
 
 // Back, identity, download: the parts that do not change while you read.
-function Head({ file, parent, onOpen, epub }) {
+function Head({ file, parent, onOpen, epub, folders, onFolders, children }) {
+  const label = folders ? "Hide folders" : "Show folders";
   return (
     <header className={s.viewerHead}>
+      {onFolders && (
+        <button type="button" className={`${s.iconBtn} ${s.foldersToggle}`} aria-pressed={!folders}
+          aria-label={label} title={`${label} ([)`} onClick={onFolders}>
+          {folders ? <LuFolderOpen size={18} /> : <LuFolderClosed size={18} />}
+        </button>
+      )}
       {parent && (
         <button type="button" className={s.iconBtn} aria-label={`Back to ${parent.name}`} title={`Back to ${parent.name}`} onClick={() => onOpen(parent.id)}>
           <LuArrowLeft size={20} />
@@ -294,6 +295,7 @@ function Head({ file, parent, onOpen, epub }) {
       )}
       <FileTypeIcon type={file.type} size={24} />
       <h1 className={s.viewerTitle} title={file.name}>{file.name}</h1>
+      {children}
       <Dropdown align="end">
         <Dropdown.Toggle as="button" type="button" bsPrefix={s.barBtn}>
           <LuDownload size={16} /> Download <LuChevronDown size={14} />
@@ -393,10 +395,15 @@ function NoPreview({ file }) {
   );
 }
 
-function EpubDocument({ file, parent, onOpen }) {
+function EpubDocument({ file, parent, onOpen, folders, onFolders }) {
+  useEffect(() => {
+    const onKey = (e) => !ownsKeys(e) && isFoldersKey(e) && onFolders?.();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onFolders]);
   return (
     <section className={s.viewer} aria-label={file.name}>
-      <Head file={file} parent={parent} onOpen={onOpen} epub />
+      <Head file={file} parent={parent} onOpen={onOpen} epub folders={folders} onFolders={onFolders} />
       <div className={s.stage}>
         <EpubView key={file.id} file={file} />
       </div>
