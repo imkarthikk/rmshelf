@@ -262,7 +262,7 @@ fn layout(title: &str, author: &str, items: &[Item]) -> (Vec<String>, usize) {
     d.y = base + 30.0;
 
     let both = items.iter().any(|i| i.page.is_none()) && items.iter().any(|i| i.page.is_some());
-    let mut section = None;
+    let (mut section, mut last_page) = (None, None);
     for it in items {
         let quote = wrap(F::Roman, Q.0, &clean(&it.text, &mut bad), RIGHT - TEXT);
         let note = clean(&it.note, &mut bad);
@@ -282,7 +282,12 @@ fn layout(title: &str, author: &str, items: &[Item]) -> (Vec<String>, usize) {
             None
         };
         // keep a heading and a label with the start of their passage
-        let label = it.page.map(|p| format!("PAGE {p}"));
+        // a tablet page is named once, above its first passage
+        let label = it
+            .page
+            .filter(|p| last_page != Some(*p))
+            .map(|p| format!("PAGE {p}"));
+        last_page = it.page;
         let lead_in = head.map_or(0.0, |_| 26.0)
             + label.as_ref().map_or(0.0, |_| 13.0)
             + Q.1 * quote.len().min(3) as f32;
@@ -826,6 +831,14 @@ mod tests {
             assert!(c.contains(s), "{s} in {c}");
         }
         assert!(!c.contains("(Green)"), "only colours in use");
+        let two = [
+            item("a", "pink", "", Some(2)),
+            item("b", "pink", "", Some(2)),
+            item("c", "pink", "", Some(5)),
+        ];
+        let (p, _) = layout("A Book", "", &two);
+        assert_eq!(p[0].matches("(PAGE 2)").count(), 1, "a page is named once");
+        assert!(p[0].contains("(PAGE 5)"));
         let (p, _) = layout("A Book", "", &[item("x", "yellow", "", None)]);
         assert!(!p[0].contains("FROM ") && !p[0].contains("(Yellow)"));
     }

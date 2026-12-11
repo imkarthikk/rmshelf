@@ -447,6 +447,7 @@ $cols: 40px minmax(0, 1fr) 112px 188px 80px;
   background: var(--ink); color: var(--surface); font-size: 10px; font-weight: 600; line-height: 15px; font-variant-numeric: tabular-nums;
 }
 .iconBtn:has(.hlCount) { position: relative; }
+.sending { animation: pulse 1s ease-in-out infinite; @media (prefers-reduced-motion: reduce) { animation: none; } }
 .hlMenu {
   position: absolute; z-index: 6; transform: translate(-50%, -100%); padding: 6px;
   background: var(--popover); color: var(--popover-foreground); border-radius: var(--radius);

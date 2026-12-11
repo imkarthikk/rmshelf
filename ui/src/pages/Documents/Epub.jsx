@@ -352,7 +352,7 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
         </div>
 
         {hlOpen && (
-          <HighlightsPanel hl={hl} items={items} tablet={tablet} onJump={jump} onClose={() => setHlOpen(false)} onExport={exportMd} />
+          <HighlightsPanel fileId={file.id} hl={hl} items={items} tablet={tablet} onJump={jump} onClose={() => setHlOpen(false)} onExport={exportMd} />
         )}
       </div>
     </>

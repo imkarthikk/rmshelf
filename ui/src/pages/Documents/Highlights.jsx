@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LuFileDown, LuPencil, LuStickyNote, LuTablet, LuTrash2, LuX } from "react-icons/lu";
+import { LuFileDown, LuPencil, LuSend, LuStickyNote, LuTablet, LuTrash2, LuX } from "react-icons/lu";
 import constants from "../../common/constants";
 import { toast } from "../../components/ui";
 import s from "./Documents.module.scss";
@@ -186,8 +186,37 @@ function NoteEditor({ initial, onSave, onCancel }) {
 }
 
 /** The right-hand list: your web highlights in book order, then (phase D) the tablet's. */
-export function HighlightsPanel({ hl, items, onJump, onClose, onExport, tablet }) {
+/**
+ * "Send to tablet": files these highlights as one PDF in the library's Highlights folder. Only shown
+ * when the server has the feature on (the status route 404s otherwise).
+ */
+function useSendPdf(fileId) {
+  const url = `${constants.ROOT_URL}/documents/${encodeURIComponent(fileId)}/highlights/pdf`;
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    fetch(url).then((r) => !gone && setOn(r.ok), () => {});
+    return () => { gone = true; };
+  }, [url]);
+  const send = async () => {
+    setBusy(true);
+    try {
+      const r = await call(url, "POST");
+      if (r.status === "unchanged") toast("Already up to date on your tablet.");
+      else toast.success(r.status === "updated" ? "Updated on your tablet." : "Sent to your tablet, in the Highlights folder.");
+    } catch (e) {
+      toast.error(`Could not send the highlights. ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { on, busy, send };
+}
+
+export function HighlightsPanel({ fileId, hl, items, onJump, onClose, onExport, tablet }) {
   const [editing, setEditing] = useState(null);
+  const pdf = useSendPdf(fileId);
   const count = items.length + (tablet?.length || 0);
   return (
     <aside className={`${s.sidePanel} ${s.sideRight}`} aria-label="Highlights">
@@ -196,6 +225,12 @@ export function HighlightsPanel({ hl, items, onJump, onClose, onExport, tablet }
         <button type="button" className={s.iconBtn} aria-label="Export as Markdown" title="Export as Markdown" disabled={!count} onClick={onExport}>
           <LuFileDown size={16} />
         </button>
+        {pdf.on && count > 0 && (
+          <button type="button" className={s.iconBtn} aria-label="Send to tablet as a PDF" title="Send to tablet as a PDF"
+            disabled={pdf.busy} aria-busy={pdf.busy} onClick={pdf.send}>
+            <LuSend size={16} className={pdf.busy ? s.sending : undefined} />
+          </button>
+        )}
         <button type="button" className={s.iconBtn} aria-label="Close highlights" onClick={onClose}><LuX size={16} /></button>
       </div>
       <div className={s.hlList}>
