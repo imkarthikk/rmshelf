@@ -325,6 +325,19 @@ an older binary ignores them. The reader writes the position at most once per 1.
   the tablet, read from the doc's per-page `.rm` glyph blocks (lines of one highlight merged).
   Read-only; `404 {"error":"document not found"}` for a doc not in the caller's root.
 
+Highlights PDF (off unless `HIGHLIGHTS_PDF=true`; while off both routes are `404` and no sync hook runs):
+- `GET /documents/:id/highlights/pdf` → `200 {"sent": bool}` (the UI shows "Send to tablet" only on 200).
+- `POST /documents/:id/highlights/pdf` → `200 {"status": "created"|"updated"|"unchanged", "id", "folder": "Highlights"}`.
+  Builds one deterministic PDF "<EPUB dc:title> — Highlights" (web highlights in CFI order with notes,
+  then tablet highlights by page). `created`: a new PDF doc in the root folder "Highlights" (found or
+  made in the same commit). `updated`: only the `.pdf` entry of the doc sent before is replaced; its
+  `.metadata` (tablet rename, move) is kept, and `.content` too unless its `pageCount` differs.
+  `unchanged`: same PDF digest, nothing written. A PDF removed or trashed on the tablet is recorded and
+  never recreated by the automatic refresh; a POST makes a new one. Web highlights are never written
+  into the EPUB. `400` "This book has no highlights yet." / "not an EPUB"; `404` unknown doc.
+- `HIGHLIGHTS_PDF_AUTO=true` (also needs `HIGHLIGHTS_PDF`): a tablet `sync-complete` schedules a
+  per-user refresh after 30 s of quiet for books already sent whose root entry changed. Failures only log.
+
 ### POST /profile — MUST (change password)
 
 Request `{"userid": "<JWT UserID>", "currentPassword": "...", "newPassword": "..."}`.
