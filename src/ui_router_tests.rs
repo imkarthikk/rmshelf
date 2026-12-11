@@ -1248,3 +1248,30 @@ async fn ui_and_api_compress_downloads_do_not() {
     let h = [("if-none-match", page.hdr("etag"))];
     assert_eq!(u.call("GET", "/", &ip(), &h, "").await.status, 304);
 }
+
+#[tokio::test]
+async fn reading_position_is_per_user_and_validated() {
+    let u = ui();
+    u.register("a@x", "p").await;
+    u.register("b@x", "p").await;
+    let (a, b) = (u.session("a@x", "p").await, u.session("b@x", "p").await);
+    let url = "/ui/api/documents/doc1/position";
+    assert_eq!(u.req("GET", url, &a, "").await.json(), Value::Null);
+    let put = |c: &str, body: Value| {
+        let c = c.to_string();
+        let u = &u;
+        async move { u.req("PUT", url, &c, &body.to_string()).await }
+    };
+    assert_eq!(put(&a, json!({"cfi": "epubcfi(/6/4!/4/2/1:0)", "pct": 0.25})).await.status, 204);
+    assert_eq!(put(&a, json!({"cfi": "epubcfi(/6/8!/4/2/1:0)", "pct": 7})).await.status, 204);
+    assert_eq!(
+        u.req("GET", url, &a, "").await.json(),
+        json!({"cfi": "epubcfi(/6/8!/4/2/1:0)", "pct": 1.0}),
+        "upsert, pct clamped"
+    );
+    assert_eq!(u.req("GET", url, &b, "").await.json(), Value::Null, "scoped by user");
+    is_err(&put(&a, json!({"cfi": "javascript:x"})).await, 400, Some("bad location"));
+    let long = format!("epubcfi({})", "a".repeat(3000));
+    is_err(&put(&a, json!({"cfi": long})).await, 400, Some("bad location"));
+    is_err(&u.req("GET", url, "", "").await, 401, None);
+}

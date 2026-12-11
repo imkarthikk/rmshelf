@@ -7,13 +7,14 @@ import {
   LuFolderClosed, LuFolderOpen,
 } from "react-icons/lu";
 import { FileX } from "lucide-react";
-import apiservice from "../../services/api.service";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import constants from "../../common/constants";
 import FileTypeIcon from "../../components/FileTypeIcon";
 import { downloadDoc, ownsKeys } from "./FileList";
 import { Button, EmptyState } from "../../components/ui";
 import { readPrefs, savePrefs } from "./viewPrefs";
+// "[" folds the Folders column away (Cmd+B and Cmd+K belong to the app shell).
+import EpubReader, { isFoldersKey } from "./Epub";
 import s from "./Documents.module.scss";
 
 // The worker must match the bundled pdf.js version, so Vite ships it from node_modules.
@@ -45,9 +46,6 @@ function loadPdf(url) {
 const DEFAULTS = { zoom: 1, rotate: 0, night: false, rail: true };
 const readView = () => ({ ...DEFAULTS, ...readPrefs() });
 const noMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-// "[" folds the Folders column away (Cmd+B and Cmd+K belong to the app shell).
-export const isFoldersKey = (e) => e.key === "[" && !e.metaKey && !e.ctrlKey && !e.altKey;
 
 export default function FileView({ file, parent, onOpen, folders, onFolders }) {
   const epub = file.type === "epub";
@@ -396,46 +394,11 @@ function NoPreview({ file }) {
 }
 
 function EpubDocument({ file, parent, onOpen, folders, onFolders }) {
-  useEffect(() => {
-    const onKey = (e) => !ownsKeys(e) && isFoldersKey(e) && onFolders?.();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onFolders]);
   return (
     <section className={s.viewer} aria-label={file.name}>
       <Head file={file} parent={parent} onOpen={onOpen} epub folders={folders} onFolders={onFolders} />
-      <div className={s.stage}>
-        <EpubView key={file.id} file={file} />
-      </div>
+      <EpubReader key={file.id} file={file} parent={parent} onOpen={onOpen} onFolders={onFolders}
+        fallback={<div className={s.stage}><NoPreview file={file} /></div>} />
     </section>
-  );
-}
-
-// EPUBs reflow, so they read as one scrolling column of text on paper.
-function EpubView({ file }) {
-  const host = useRef(null);
-  const [state, setState] = useState("loading");
-
-  useEffect(() => {
-    let book, gone = false;
-    Promise.all([import("epubjs"), apiservice.download(file.id, "epub").then((b) => b.arrayBuffer())])
-      .then(([{ default: ePub }, buf]) => {
-        if (gone) return;
-        book = ePub(buf);
-        const r = book.renderTo(host.current, { flow: "scrolled", manager: "continuous", width: "100%", height: "100%", allowScriptedContent: false, offset: 2000 }); // a deep read-ahead: a scroll that hits the bottom first never loads the next chapter
-        r.themes.default({ body: { color: "#050505 !important", background: "#fff !important", "font-size": "17px !important", "line-height": "1.6 !important" } });
-        return r.display();
-      })
-      .then(() => !gone && setState("ready"))
-      .catch(() => !gone && setState("error"));
-    return () => { gone = true; book?.destroy(); };
-  }, [file.id]);
-
-  if (state === "error") return <NoPreview file={file} />;
-  const loading = state === "loading";
-  return (
-    <div className={s.epubWrap}>
-      <div ref={host} className={s.epub} data-loading={loading || undefined} role={loading ? "status" : undefined} aria-label={loading ? "Loading preview" : undefined} />
-    </div>
   );
 }

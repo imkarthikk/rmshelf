@@ -14,6 +14,7 @@ mod integrations_tests;
 mod notebook;
 mod notifications;
 mod ratelimit;
+mod reading;
 mod reports;
 mod storage;
 mod sync;

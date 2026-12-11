@@ -30,6 +30,10 @@ pub fn routes() -> Router<St> {
         .route("/ui/api/documents", get(list).put(update))
         .route("/ui/api/documents/upload", post(upload))
         .route("/ui/api/documents/{id}", get(download).delete(remove))
+        .route(
+            "/ui/api/documents/{id}/position",
+            get(crate::reading::get_position).put(crate::reading::put_position),
+        )
         .route("/ui/api/folders", post(new_folder))
         .route("/ui/api/newcode", get(newcode))
         .route("/ui/api/stats", get(stats))
