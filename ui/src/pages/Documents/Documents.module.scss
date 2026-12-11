@@ -514,6 +514,6 @@ $cols: 40px minmax(0, 1fr) 112px 188px 80px;
 }
 :global {
   g.rmtab-yellow { --tab: #e2a900; } g.rmtab-green { --tab: #3fa64c; } g.rmtab-blue { --tab: #3d86d8; } g.rmtab-pink { --tab: #d9508f; }
-  g[class^="rmtab-"] rect { fill: var(--tab); fill-opacity: .12; }
+  g[class^="rmtab-"] rect { fill: var(--tab); fill-opacity: .12; stroke: none; }
   g[class^="rmtab-"] line { stroke: var(--tab); stroke-width: 2px; stroke-opacity: 1; }
 }
