@@ -1,5 +1,5 @@
-//! EPUB reader state for the web viewer: the reading position per doc. Rows are scoped by user and
-//! live in their own table, so an older binary simply ignores them.
+//! EPUB reader state for the web viewer: reading position and highlights per doc. Rows are scoped
+//! by user and live in their own tables, so an older binary simply ignores them.
 use crate::auth::WebUser;
 use crate::db::Db;
 use crate::util::*;
@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 type R = Result<Response, Response>;
 
 const MAX_CFI: usize = 2048;
+const MAX_TEXT: usize = 20_000; // a long passage, never a whole chapter
+const COLORS: [&str; 4] = ["yellow", "green", "blue", "pink"];
 
 fn body<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, Response> {
     serde_json::from_slice(b).map_err(|e| err_json(400, e))
@@ -55,6 +57,172 @@ impl Db {
     }
 }
 
+pub struct Highlight {
+    id: i64,
+    cfi: String,
+    text: String,
+    color: String,
+    note: String,
+    created: String,
+}
+
+impl Highlight {
+    fn json(&self) -> Value {
+        json!({"id": self.id, "cfi": self.cfi, "text": self.text, "color": self.color,
+               "note": self.note, "created": self.created})
+    }
+}
+
+const HL_COLS: &str = "id, cfi, text, color, note, created";
+fn row_hl(r: &rusqlite::Row) -> rusqlite::Result<Highlight> {
+    Ok(Highlight {
+        id: r.get(0)?,
+        cfi: r.get(1)?,
+        text: r.get(2)?,
+        color: r.get(3)?,
+        note: r.get(4)?,
+        created: r.get(5)?,
+    })
+}
+
+impl Db {
+    pub fn highlights(&self, uid: &str, doc: &str) -> rusqlite::Result<Vec<Highlight>> {
+        let c = self.c();
+        let mut q = c.prepare(&format!(
+            "SELECT {HL_COLS} FROM highlights WHERE user_id = ?1 AND doc_id = ?2 ORDER BY id"
+        ))?;
+        let v = q.query_map([uid, doc], row_hl)?.collect();
+        v
+    }
+
+    fn highlight(&self, uid: &str, id: i64) -> rusqlite::Result<Option<Highlight>> {
+        self.c()
+            .query_row(
+                &format!("SELECT {HL_COLS} FROM highlights WHERE user_id = ?1 AND id = ?2"),
+                params![uid, id],
+                row_hl,
+            )
+            .optional()
+    }
+}
+
+fn check_color(c: &str) -> Result<(), Response> {
+    if !COLORS.contains(&c) {
+        return Err(err_json(400, "bad color"));
+    }
+    Ok(())
+}
+
+fn check_len(s: &str, what: &str) -> Result<(), Response> {
+    if s.chars().count() > MAX_TEXT {
+        return Err(err_json(400, format!("{what} is too long")));
+    }
+    Ok(())
+}
+
+pub async fn highlights(State(st): State<St>, w: WebUser, Path(id): Path<String>) -> R {
+    check_doc(&id)?;
+    let v: Vec<Value> = st
+        .db
+        .highlights(&w.uid, &id)
+        .map_err(e500)?
+        .iter()
+        .map(Highlight::json)
+        .collect();
+    Ok(Json(v).into_response())
+}
+
+#[derive(Deserialize)]
+struct NewHighlight {
+    cfi: String,
+    text: String,
+    color: String,
+    #[serde(default)]
+    note: String,
+}
+
+pub async fn add_highlight(
+    State(st): State<St>,
+    w: WebUser,
+    Path(id): Path<String>,
+    b: Bytes,
+) -> R {
+    check_doc(&id)?;
+    let h: NewHighlight = body(&b)?;
+    check_cfi(&h.cfi)?;
+    check_color(&h.color)?;
+    check_len(&h.note, "note")?;
+    let text = h.text.trim();
+    if text.is_empty() {
+        return Err(err_json(400, "nothing selected"));
+    }
+    check_len(text, "selection")?;
+    let row = {
+        let c = st.db.c();
+        c.execute(
+            "INSERT INTO highlights(user_id, doc_id, cfi, text, color, note, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![w.uid, id, h.cfi, text, h.color, h.note.trim(), now_rfc3339()],
+        )
+        .map_err(e500)?;
+        c.last_insert_rowid()
+    };
+    let h = st
+        .db
+        .highlight(&w.uid, row)
+        .map_err(e500)?
+        .ok_or_else(|| empty(404))?;
+    Ok((axum::http::StatusCode::CREATED, Json(h.json())).into_response())
+}
+
+#[derive(Deserialize)]
+struct EditHighlight {
+    color: Option<String>,
+    note: Option<String>,
+}
+
+/// Colour and note only: the passage itself never changes.
+pub async fn edit_highlight(State(st): State<St>, w: WebUser, Path(hid): Path<i64>, b: Bytes) -> R {
+    let e: EditHighlight = body(&b)?;
+    if let Some(c) = &e.color {
+        check_color(c)?;
+    }
+    if let Some(n) = &e.note {
+        check_len(n, "note")?;
+    }
+    let n = st
+        .db
+        .c()
+        .execute(
+            "UPDATE highlights SET color = COALESCE(?3, color), note = COALESCE(?4, note) WHERE user_id = ?1 AND id = ?2",
+            params![w.uid, hid, e.color, e.note.as_deref().map(str::trim)],
+        )
+        .map_err(e500)?;
+    if n == 0 {
+        return Err(err_json(404, "highlight not found"));
+    }
+    let h = st
+        .db
+        .highlight(&w.uid, hid)
+        .map_err(e500)?
+        .ok_or_else(|| empty(404))?;
+    Ok(Json(h.json()).into_response())
+}
+
+pub async fn remove_highlight(State(st): State<St>, w: WebUser, Path(hid): Path<i64>) -> R {
+    let n = st
+        .db
+        .c()
+        .execute(
+            "DELETE FROM highlights WHERE user_id = ?1 AND id = ?2",
+            params![w.uid, hid],
+        )
+        .map_err(e500)?;
+    if n == 0 {
+        return Err(err_json(404, "highlight not found"));
+    }
+    Ok(empty(204))
+}
+
 /// `null` until the doc has been opened once.
 pub async fn get_position(State(st): State<St>, w: WebUser, Path(id): Path<String>) -> R {
     check_doc(&id)?;
@@ -69,16 +237,15 @@ struct Position {
     pct: f64,
 }
 
-pub async fn put_position(
-    State(st): State<St>,
-    w: WebUser,
-    Path(id): Path<String>,
-    b: Bytes,
-) -> R {
+pub async fn put_position(State(st): State<St>, w: WebUser, Path(id): Path<String>, b: Bytes) -> R {
     check_doc(&id)?;
     let p: Position = body(&b)?;
     check_cfi(&p.cfi)?;
-    let pct = if p.pct.is_finite() { p.pct.clamp(0.0, 1.0) } else { 0.0 };
+    let pct = if p.pct.is_finite() {
+        p.pct.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     st.db.set_position(&w.uid, &id, &p.cfi, pct).map_err(e500)?;
     Ok(empty(204))
 }

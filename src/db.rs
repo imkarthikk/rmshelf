@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS doc_cache(user_id TEXT NOT NULL, name TEXT NOT NULL, 
   info TEXT NOT NULL, PRIMARY KEY(user_id, name, hash));
 CREATE TABLE IF NOT EXISTS reading_positions(user_id TEXT NOT NULL, doc_id TEXT NOT NULL, cfi TEXT NOT NULL,
   pct REAL NOT NULL DEFAULT 0, updated TEXT NOT NULL, PRIMARY KEY(user_id, doc_id));
+CREATE TABLE IF NOT EXISTS highlights(id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, doc_id TEXT NOT NULL,
+  cfi TEXT NOT NULL, text TEXT NOT NULL, color TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS highlights_doc ON highlights(user_id, doc_id);
 ";
 
 fn row_user(r: &rusqlite::Row) -> Result<User> {

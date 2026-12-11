@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  LuCaseSensitive, LuChevronLeft, LuChevronRight, LuListTree, LuMinus, LuPlus, LuX,
+  LuCaseSensitive, LuChevronLeft, LuChevronRight, LuHighlighter, LuListTree, LuMinus, LuPlus, LuX,
 } from "react-icons/lu";
 import apiservice from "../../services/api.service";
 import constants from "../../common/constants";
 import { Popover, SegmentedControl } from "../../components/ui";
 import { ownsKeys } from "./FileList";
 import { readPrefs, savePrefs } from "./viewPrefs";
+import { HighlightMenu, HighlightsPanel, download, toMarkdown, useHighlights } from "./Highlights";
 import s from "./Documents.module.scss";
 
 const SIZES = [14, 28]; // px, min and max
@@ -39,6 +40,9 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
   const [located, setLocated] = useState(false); // locations ready: percentages mean something
   const [prefs, setPrefs] = useState(() => ({ ...DEFAULTS, ...readPrefs() }));
   const [tocOpen, setTocOpen] = useState(false);
+  const [hlOpen, setHlOpen] = useState(false);
+  const reader = useRef(null);
+  const cfiCmp = useRef(null);
   const start = useRef(undefined); // where to open: server, then local, then the cover
   const where = useRef(null); // current cfi, survives a rendition swap
   const pending = useRef(null);
@@ -80,6 +84,7 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
       .then(([{ default: ePub }, buf, cfi]) => {
         if (gone) return undefined;
         b = ePub(buf);
+        cfiCmp.current = (x, y) => new ePub.CFI().compare(x, y);
         start.current = cfi || undefined;
         return b.ready.then(() => {
           if (gone) return;
@@ -156,6 +161,20 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
     reflow.current?.();
   }, [rendition, theme, fontSize, leading]);
 
+  // ---- highlights
+  const hl = useHighlights({ file, book, rendition, reader, theme });
+  const items = useMemo(() => {
+    if (!book) return [];
+    const v = hl.list.map((h) => ({ ...h, chapter: chapterOf(book, book.spine.get(h.cfi)?.index) }));
+    try { v.sort((x, y) => cfiCmp.current(x.cfi, y.cfi)); } catch { /* unparsable cfi: keep saved order */ }
+    return v;
+  }, [book, hl.list]);
+  const exportMd = () => {
+    const meta = book?.packaging?.metadata || {};
+    const title = (meta.title || file.name).trim();
+    download(`${title.replace(/[\\/:*?"<>|]+/g, " ").trim()} highlights.md`, toMarkdown({ title, author: meta.creator, items }));
+  };
+
   // ---- keys: the same map whether focus is in the page or in the book
   const go = useCallback((dir) => (dir > 0 ? rendition?.next() : rendition?.prev()), [rendition]);
   useEffect(() => {
@@ -166,18 +185,20 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
       else if (k === "ArrowLeft" || k === "PageUp" || (k === " " && e.shiftKey && flow !== "scrolled")) { e.preventDefault(); go(-1); }
       else if (isFoldersKey(e)) onFolders?.();
       else if (k === "Escape") {
-        if (tocOpen) setTocOpen(false);
+        if (hl.menu) { hl.setMenu(null); hl.clearSelection(); }
+        else if (tocOpen) setTocOpen(false);
+        else if (hlOpen) setHlOpen(false);
         else if (parent) onOpen(parent.id);
       }
     };
     window.addEventListener("keydown", onKey);
     rendition?.on("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); rendition?.off("keydown", onKey); };
-  }, [rendition, go, flow, tocOpen, parent, onOpen, onFolders]);
+  }, [rendition, go, flow, tocOpen, hlOpen, hl, parent, onOpen, onFolders]);
 
   const jump = (target) => {
     rendition?.display(target).catch(() => {});
-    if (matchMedia("(max-width: 1099px)").matches) setTocOpen(false);
+    if (matchMedia("(max-width: 1099px)").matches) { setTocOpen(false); setHlOpen(false); }
   };
   const scrub = (pct) => located && jump(book.locations.cfiFromPercentage(pct));
 
@@ -234,6 +255,12 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
 
         <span className={s.toolGrow} />
 
+        <button type="button" className={s.iconBtn} aria-pressed={hlOpen} aria-label="Highlights" title="Highlights"
+          disabled={loading} onClick={() => setHlOpen((v) => !v)}>
+          <LuHighlighter size={17} />
+          {items.length > 0 && <span className={s.hlCount}>{items.length}</span>}
+        </button>
+        <span className={s.toolSep} aria-hidden="true" />
         <span className={s.where} aria-live="polite">
           {loc?.chapter && <span className={s.whereChapter}>{loc.chapter}</span>}
           {pct !== null && <span className={s.wherePct}>{pct}%</span>}
@@ -268,7 +295,7 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
           </nav>
         )}
 
-        <div className={`${s.reader} ${s[`reader_${theme}`]}`}>
+        <div ref={reader} className={`${s.reader} ${s[`reader_${theme}`]}`}>
           <div className={s.readerPaper} data-flow={flow} data-loading={loading || undefined}
             role={loading ? "status" : undefined} aria-label={loading ? "Loading book" : undefined}>
             <div ref={host} className={s.readerHost} />
@@ -286,7 +313,12 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
             value={pct !== null ? Math.round(book.locations.percentageFromCfi(loc.cfi) * 1000) : 0}
             style={{ "--p": `${pct ?? 0}%` }}
             onChange={(e) => scrub(Number(e.target.value) / 1000)} />
+          <HighlightMenu hl={hl} />
         </div>
+
+        {hlOpen && (
+          <HighlightsPanel hl={hl} items={items} onJump={jump} onClose={() => setHlOpen(false)} onExport={exportMd} />
+        )}
       </div>
     </>
   );

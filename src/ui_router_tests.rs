@@ -1262,16 +1262,115 @@ async fn reading_position_is_per_user_and_validated() {
         let u = &u;
         async move { u.req("PUT", url, &c, &body.to_string()).await }
     };
-    assert_eq!(put(&a, json!({"cfi": "epubcfi(/6/4!/4/2/1:0)", "pct": 0.25})).await.status, 204);
-    assert_eq!(put(&a, json!({"cfi": "epubcfi(/6/8!/4/2/1:0)", "pct": 7})).await.status, 204);
+    assert_eq!(
+        put(&a, json!({"cfi": "epubcfi(/6/4!/4/2/1:0)", "pct": 0.25}))
+            .await
+            .status,
+        204
+    );
+    assert_eq!(
+        put(&a, json!({"cfi": "epubcfi(/6/8!/4/2/1:0)", "pct": 7}))
+            .await
+            .status,
+        204
+    );
     assert_eq!(
         u.req("GET", url, &a, "").await.json(),
         json!({"cfi": "epubcfi(/6/8!/4/2/1:0)", "pct": 1.0}),
         "upsert, pct clamped"
     );
-    assert_eq!(u.req("GET", url, &b, "").await.json(), Value::Null, "scoped by user");
-    is_err(&put(&a, json!({"cfi": "javascript:x"})).await, 400, Some("bad location"));
+    assert_eq!(
+        u.req("GET", url, &b, "").await.json(),
+        Value::Null,
+        "scoped by user"
+    );
+    is_err(
+        &put(&a, json!({"cfi": "javascript:x"})).await,
+        400,
+        Some("bad location"),
+    );
     let long = format!("epubcfi({})", "a".repeat(3000));
-    is_err(&put(&a, json!({"cfi": long})).await, 400, Some("bad location"));
+    is_err(
+        &put(&a, json!({"cfi": long})).await,
+        400,
+        Some("bad location"),
+    );
     is_err(&u.req("GET", url, "", "").await, 401, None);
+}
+
+#[tokio::test]
+async fn highlights_crud_is_scoped_by_user_and_validated() {
+    let u = ui();
+    u.register("a@x", "p").await;
+    u.register("b@x", "p").await;
+    let (a, b) = (u.session("a@x", "p").await, u.session("b@x", "p").await);
+    let list = "/ui/api/documents/doc1/highlights";
+    let new = |color: &str, text: &str| {
+        json!({"cfi": "epubcfi(/6/4!/4/2,/1:0,/1:5)", "text": text, "color": color, "note": " why "})
+            .to_string()
+    };
+    let r = u.req("POST", list, &a, &new("yellow", "  Hello  ")).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let h = r.json();
+    assert_eq!(
+        keys(&h),
+        set(&["id", "cfi", "text", "color", "note", "created"])
+    );
+    assert_eq!(
+        (h["text"].as_str(), h["note"].as_str()),
+        (Some("Hello"), Some("why"))
+    );
+    let id = h["id"].as_i64().unwrap();
+    let one = format!("/ui/api/highlights/{id}");
+
+    is_err(
+        &u.req("POST", list, &a, &new("red", "x")).await,
+        400,
+        Some("bad color"),
+    );
+    is_err(
+        &u.req("POST", list, &a, &new("blue", "   ")).await,
+        400,
+        Some("nothing selected"),
+    );
+    let huge = "x".repeat(20_001);
+    is_err(
+        &u.req("POST", list, &a, &new("blue", &huge)).await,
+        400,
+        Some("selection is too long"),
+    );
+
+    // another user sees nothing and can change nothing
+    assert_eq!(u.req("GET", list, &b, "").await.json(), json!([]));
+    let edit = json!({"color": "green", "note": "mine"}).to_string();
+    is_err(
+        &u.req("PUT", &one, &b, &edit).await,
+        404,
+        Some("highlight not found"),
+    );
+    is_err(
+        &u.req("DELETE", &one, &b, "").await,
+        404,
+        Some("highlight not found"),
+    );
+
+    // the owner edits colour and note; omitted fields stay
+    let r = u
+        .req("PUT", &one, &a, &json!({"color": "green"}).to_string())
+        .await;
+    assert_eq!(
+        (r.json()["color"].as_str(), r.json()["note"].as_str()),
+        (Some("green"), Some("why"))
+    );
+    is_err(
+        &u.req("PUT", &one, &a, &json!({"color": "nope"}).to_string())
+            .await,
+        400,
+        Some("bad color"),
+    );
+    let all = u.req("GET", list, &a, "").await.json();
+    assert_eq!(all.as_array().unwrap().len(), 1);
+    assert_eq!(u.req("DELETE", &one, &a, "").await.status, 204);
+    assert_eq!(u.req("GET", list, &a, "").await.json(), json!([]));
+    is_err(&u.req("GET", list, "", "").await, 401, None);
 }
