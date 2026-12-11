@@ -348,6 +348,7 @@ $cols: 40px minmax(0, 1fr) 112px 188px 80px;
 .reader {
   --paper: #fff; --paper-ink: #1c1b19;
   flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; justify-content: center;
+  overflow: clip; /* the scrubber's thumb would otherwise nudge the whole shell by a few px */
   background: var(--paper); transition: background-color var(--duration-normal) var(--ease-out-snappy);
 }
 .reader_sepia { --paper: #f6eedd; --paper-ink: #3d3022; }
@@ -499,4 +500,20 @@ $cols: 40px minmax(0, 1fr) 112px 188px 80px;
   background: var(--surface); box-shadow: var(--shadow-sm); opacity: 0; transition: opacity $t;
   .iconBtn { width: 26px; height: 26px; }
   @media (hover: none) { opacity: 1; }
+}
+
+/* tablet highlights: read-only, so a dashed stripe and an underline rather than a filled mark */
+.hlGroup {
+  display: flex; align-items: center; gap: 6px; margin: 16px 8px 4px; font-size: 11.5px; font-weight: 600;
+  letter-spacing: .02em; text-transform: uppercase; color: var(--ink-3);
+}
+.hlTablet {
+  &::before { background: repeating-linear-gradient(to bottom, var(--sw) 0 4px, transparent 4px 7px); }
+  div.hlJump { cursor: default; }
+  div.hlJump .hlText { color: var(--ink-2); }
+}
+:global {
+  g.rmtab-yellow { --tab: #e2a900; } g.rmtab-green { --tab: #3fa64c; } g.rmtab-blue { --tab: #3d86d8; } g.rmtab-pink { --tab: #d9508f; }
+  g[class^="rmtab-"] rect { fill: var(--tab); fill-opacity: .12; }
+  g[class^="rmtab-"] line { stroke: var(--tab); stroke-width: 2px; stroke-opacity: 1; }
 }

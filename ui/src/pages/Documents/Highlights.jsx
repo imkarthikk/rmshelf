@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LuFileDown, LuPencil, LuStickyNote, LuTrash2, LuX } from "react-icons/lu";
+import { LuFileDown, LuPencil, LuStickyNote, LuTablet, LuTrash2, LuX } from "react-icons/lu";
 import constants from "../../common/constants";
 import { toast } from "../../components/ui";
 import s from "./Documents.module.scss";
@@ -199,7 +199,8 @@ export function HighlightsPanel({ hl, items, onJump, onClose, onExport, tablet }
         <button type="button" className={s.iconBtn} aria-label="Close highlights" onClick={onClose}><LuX size={16} /></button>
       </div>
       <div className={s.hlList}>
-        {!count && (
+        {!count && tablet === null && <p className={s.hlEmpty} role="status">Looking for highlights from your tablet…</p>}
+        {!count && tablet !== null && (
           <p className={s.hlEmpty}>Select text in the book to highlight it. Your highlights and notes appear here.</p>
         )}
         {items.map((h) => (
@@ -224,6 +225,26 @@ export function HighlightsPanel({ hl, items, onJump, onClose, onExport, tablet }
             )}
           </article>
         ))}
+        {tablet?.length > 0 && (
+          <>
+            <h3 className={s.hlGroup}><LuTablet size={14} aria-hidden="true" /> From your tablet</h3>
+            {tablet.map((h, i) => (
+              <article key={i} className={`${s.hlItem} ${s.hlTablet}`} style={{ "--sw": COLORS[h.color] }}>
+                {h.cfi ? (
+                  <button type="button" className={s.hlJump} onClick={() => onJump(h.cfi)} title="Go to this passage">
+                    <span className={s.hlChapter}>{h.chapter || `Tablet page ${h.page}`}</span>
+                    <span className={s.hlText}>{h.text}</span>
+                  </button>
+                ) : (
+                  <div className={s.hlJump} aria-disabled="true">
+                    <span className={s.hlChapter}>Tablet page {h.page} · not found in this edition</span>
+                    <span className={s.hlText}>{h.text}</span>
+                  </div>
+                )}
+              </article>
+            ))}
+          </>
+        )}
       </div>
     </aside>
   );
@@ -263,4 +284,78 @@ export function rangeOf(book, rendition, cfi) {
     try { return [c.range(cfi), c]; } catch { return []; }
   }
   return [];
+}
+
+// ---- tablet highlights (read-only) ----
+
+const fold = (c) => {
+  if (/\s/.test(c)) return " ";
+  if (c === "­") return ""; // soft hyphen
+  if (/[‘’‛′`]/.test(c)) return "'";
+  if (/[“”„″]/.test(c)) return '"';
+  if (/[‐-―−]/.test(c)) return "-";
+  return c.normalize("NFKC").toLowerCase();
+};
+
+/**
+ * The book's text as one normalised string, with each character pointing back at its text node, so
+ * a passage that crosses <em>, <span> or a paragraph break still matches (epubjs find stays inside
+ * one node). Spaces are dropped from both sides, which also forgives line-joining differences.
+ */
+function index(doc) {
+  let text = "";
+  const at = [];
+  const walk = doc.createTreeWalker(doc.body || doc.documentElement, 4 /* SHOW_TEXT */);
+  for (let n; (n = walk.nextNode());) {
+    const v = n.nodeValue;
+    for (let k = 0; k < v.length; k++) {
+      for (const c of fold(v[k])) {
+        if (c === " ") continue;
+        text += c;
+        at.push([n, k]);
+      }
+    }
+  }
+  return { text, at };
+}
+
+/** Finds each tablet passage in the book. Returns the items with a `cfi` (or null when not found). */
+export async function locate(book, items) {
+  const out = items.map((h) => ({ ...h, cfi: null, needle: [...h.text].map(fold).join("").replace(/ /g, "") }));
+  let left = out.filter((h) => h.needle.length >= 3);
+  for (const section of book.spine.spineItems) {
+    if (!left.length) break;
+    try {
+      await section.load(book.load.bind(book));
+      const { text, at } = index(section.document);
+      for (const h of left) {
+        const i = text.indexOf(h.needle);
+        if (i < 0) continue;
+        const [sn, so] = at[i];
+        const [en, eo] = at[i + h.needle.length - 1];
+        const r = section.document.createRange();
+        r.setStart(sn, so);
+        r.setEnd(en, eo + 1);
+        h.cfi = section.cfiFromRange(r);
+      }
+      left = left.filter((h) => !h.cfi);
+    } catch {
+      // an unreadable chapter: its passages stay unmatched
+    } finally {
+      section.unload();
+    }
+  }
+  return out.map(({ needle, ...h }) => h);
+}
+
+/** Paints matched tablet passages: a faint tint with a solid underline, unlike web highlights. */
+export function useTabletMarks(rendition, items) {
+  useEffect(() => {
+    if (!rendition) return undefined;
+    const drawn = items.filter((h) => h.cfi).map((h) => {
+      try { rendition.annotations.underline(h.cfi, { tablet: true }, undefined, `rmtab-${h.color}`); } catch { /* not in this edition */ }
+      return h.cfi;
+    });
+    return () => drawn.forEach((cfi) => { try { rendition.annotations.remove(cfi, "underline"); } catch { /* already gone */ } });
+  }, [rendition, items]);
 }

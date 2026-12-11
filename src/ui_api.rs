@@ -39,6 +39,10 @@ pub fn routes() -> Router<St> {
             get(crate::reading::highlights).post(crate::reading::add_highlight),
         )
         .route(
+            "/ui/api/documents/{id}/tablet-highlights",
+            get(crate::reading::tablet_highlights),
+        )
+        .route(
             "/ui/api/highlights/{hid}",
             axum::routing::put(crate::reading::edit_highlight)
                 .delete(crate::reading::remove_highlight),

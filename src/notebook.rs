@@ -21,6 +21,15 @@ const PT: f32 = 72.0 / 226.0; // device px -> pt (226 dpi)
 pub struct Page {
     strokes: Vec<Stroke>,
     text: Option<Text>,
+    glyphs: Vec<Glyph>,
+}
+
+/// A highlight on a PDF/EPUB page: the tablet stores the text it covers (one item per line).
+struct Glyph {
+    start: Option<u32>,
+    len: u32,
+    color: u32,
+    text: String,
 }
 
 /// The page's typed text block: position and width in device px, text in reading order.
@@ -139,9 +148,11 @@ pub fn page(b: &[u8]) -> Option<Page> {
         if end > b.len() {
             break;
         }
-        if kind == 5 || kind == 7 {
+        if kind == 3 || kind == 5 || kind == 7 {
             r.b = &b[..end]; // an item never reads past its block
-            if kind == 5 {
+            if kind == 3 {
+                out.glyphs.extend(glyph(&mut r).filter(|_| !r.bad));
+            } else if kind == 5 {
                 out.strokes.extend(line(&mut r, version));
             } else {
                 out.text = root_text(&mut r).filter(|_| !r.bad); // undecodable: no text
@@ -213,6 +224,96 @@ fn line(r: &mut Rd, version: u8) -> Option<Stroke> {
         width,
         pts,
     })
+}
+
+/// SceneGlyphItemBlock (rmscene): the item header as for a line, then start, length, colour,
+/// the covered text and its rectangles.
+fn glyph(r: &mut Rd) -> Option<Glyph> {
+    for _ in 0..5 {
+        r.skip();
+    }
+    let end = r.sub(6)?; // deleted item: no value
+    if r.u8() != 1 {
+        return None;
+    }
+    let mut g = Glyph {
+        start: None,
+        len: 0,
+        color: 0,
+        text: String::new(),
+    };
+    while r.pos < end && !r.bad {
+        match r.peek() {
+            (2, 4) => {
+                g.start = Some({
+                    r.var();
+                    r.u32()
+                })
+            }
+            (3, 4) => {
+                g.len = {
+                    r.var();
+                    r.u32()
+                }
+            }
+            (4, 4) => {
+                g.color = {
+                    r.var();
+                    r.u32()
+                }
+            }
+            (5, 0xc) => {
+                r.var();
+                r.u32();
+                let n = r.var() as usize;
+                r.u8(); // is ascii
+                g.text = String::from_utf8_lossy(r.take(n)).into_owned();
+            }
+            _ => {
+                r.skip();
+            }
+        }
+    }
+    (!g.text.trim().is_empty()).then_some(g)
+}
+
+/// Tablet highlights of one page as (text, colour name), lines of one highlight merged: the
+/// tablet writes a multi-line selection as one item per line, back to back in the text.
+pub fn highlights(b: &[u8]) -> Vec<(String, &'static str)> {
+    let mut gs = page(b).map(|p| p.glyphs).unwrap_or_default();
+    gs.sort_by_key(|g| g.start.unwrap_or(u32::MAX));
+    let mut out: Vec<(Glyph, &str)> = vec![];
+    for g in gs {
+        let name = color_name(g.color);
+        if let Some((p, pn)) = out.last_mut() {
+            let touches =
+                matches!((p.start, g.start), (Some(a), Some(b)) if b >= a && b <= a + p.len + 2);
+            if touches && *pn == name {
+                let gap = if p.text.ends_with(char::is_whitespace) {
+                    ""
+                } else {
+                    " "
+                };
+                p.text = format!("{}{gap}{}", p.text, g.text.trim_start());
+                p.len = g.start.unwrap_or(0) + g.len - p.start.unwrap_or(0);
+                continue;
+            }
+        }
+        out.push((g, name));
+    }
+    out.into_iter()
+        .map(|(g, n)| (g.text.trim().to_string(), n))
+        .collect()
+}
+
+/// rmscene PenColor ids, folded onto the web reader's four colours.
+fn color_name(c: u32) -> &'static str {
+    match c {
+        4 | 10 => "green",
+        5 | 7 | 12 => "pink",
+        6 | 11 => "blue",
+        _ => "yellow",
+    }
 }
 
 /// RootTextBlock (layout as in rmscene): block id, CRDT text items, formats, position, width.
@@ -525,7 +626,7 @@ pub fn page_ids(content: &[u8]) -> Vec<(String, String)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn sb(b: &mut Vec<u8>, idx: u8, body: &[u8]) {
@@ -534,7 +635,7 @@ mod tests {
         b.extend(body);
     }
 
-    fn file(blocks: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    pub(crate) fn file(blocks: &[(u8, Vec<u8>)]) -> Vec<u8> {
         let mut f = HEADER.to_vec();
         f.resize(HEADER_LEN, b' ');
         for (kind, blk) in blocks {
@@ -671,6 +772,62 @@ mod tests {
             draw("P Grid small").matches(" m ").count()
                 > draw("P Lines medium").matches(" m ").count()
         );
+    }
+
+    /// A glyph (highlight) item as the tablet writes it; `None` text = a deleted item with no value.
+    pub(crate) fn glyph_block(start: u32, len: u32, color: u32, s: Option<&str>) -> (u8, Vec<u8>) {
+        let id = |b: &mut Vec<u8>, i: u8| b.extend([i << 4 | 0xf, 0, 1]);
+        let mut blk = vec![];
+        for i in 1..=4 {
+            id(&mut blk, i);
+        }
+        blk.push(5 << 4 | 4);
+        blk.extend(u32::from(s.is_none()).to_le_bytes());
+        if let Some(s) = s {
+            let mut item = vec![1];
+            for (tag, v) in [(2u8, start), (3, len), (4, color)] {
+                item.push(tag << 4 | 4);
+                item.extend(v.to_le_bytes());
+            }
+            let mut t = vec![s.len() as u8, 1];
+            t.extend(s.bytes());
+            sb(&mut item, 5, &t);
+            let mut rects = vec![1];
+            rects.extend([0u8; 32]);
+            sb(&mut item, 6, &rects);
+            sb(&mut blk, 6, &item);
+        }
+        (3, blk)
+    }
+
+    #[test]
+    fn reads_tablet_highlights_and_merges_lines() {
+        let mut blocks = vec![
+            glyph_block(16, 6, 3, Some("world.")), // second line first: order comes from `start`
+            glyph_block(0, 0, 3, None),
+            glyph_block(100, 3, 6, Some("far")),
+            glyph_block(10, 5, 3, Some("Hello")),
+            glyph_block(23, 4, 5, Some("next")), // touches, but another colour: its own highlight
+        ];
+        let stroke = v6();
+        blocks.push((5, stroke[HEADER_LEN + 8..].to_vec()));
+        let f = file(&blocks);
+        assert_eq!(
+            highlights(&f),
+            [
+                ("Hello world.".to_string(), "yellow"),
+                ("next".to_string(), "pink"),
+                ("far".to_string(), "blue")
+            ]
+        );
+        assert_eq!(page(&f).unwrap().strokes.len(), 1, "strokes still read");
+        // a truncated glyph block is dropped, never half-read
+        let mut t = file(&[glyph_block(1, 5, 3, Some("Hello"))]);
+        t.truncate(t.len() - 20);
+        let n = t.len() - HEADER_LEN - 8;
+        t[HEADER_LEN..HEADER_LEN + 4].copy_from_slice(&(n as u32).to_le_bytes());
+        assert!(highlights(&t).is_empty());
+        assert!(highlights(b"not a page").is_empty());
     }
 
     #[test]

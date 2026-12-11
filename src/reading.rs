@@ -249,3 +249,52 @@ pub async fn put_position(State(st): State<St>, w: WebUser, Path(id): Path<Strin
     st.db.set_position(&w.uid, &id, &p.cfi, pct).map_err(e500)?;
     Ok(empty(204))
 }
+
+/// Highlights made on the tablet, read from the doc's per-page `.rm` files: `[{page, text, color}]`
+/// in page order. Read-only: nothing is ever written back.
+pub async fn tablet_highlights(State(st): State<St>, w: WebUser, Path(id): Path<String>) -> R {
+    use futures::StreamExt;
+    check_doc(&id)?;
+    let (root, _) = crate::sync::root_entries(&st, &w.uid).await?;
+    let e = root
+        .iter()
+        .find(|e| e.name == id)
+        .ok_or_else(|| err_json(404, "document not found"))?;
+    let files =
+        crate::sync::parse(&crate::blobs::read(&st, &w.uid, &e.hash).await?).map_err(e500)?;
+    let ids = match files.iter().find(|f| f.name.ends_with(".content")) {
+        Some(f) => crate::notebook::page_ids(&crate::blobs::read(&st, &w.uid, &f.hash).await?),
+        None => vec![],
+    };
+    // only pages the tablet wrote on have a .rm file
+    let wanted: Vec<(usize, String)> = ids
+        .iter()
+        .enumerate()
+        .filter_map(|(n, (p, _))| {
+            let rm = format!("{id}/{p}.rm");
+            files
+                .iter()
+                .find(|f| f.name == rm)
+                .map(|f| (n + 1, f.hash.clone()))
+        })
+        .collect();
+    let (stref, uid) = (&st, &w.uid);
+    let pages = futures::stream::iter(wanted)
+        .map(|(n, h)| async move {
+            crate::blobs::read(stref, uid, &h)
+                .await
+                .map(|b| (n, crate::notebook::highlights(&b)))
+        })
+        .buffered(16)
+        .collect::<Vec<Result<_, Response>>>()
+        .await;
+    let mut out = vec![];
+    for p in pages {
+        let (n, hs) = p?;
+        out.extend(
+            hs.into_iter()
+                .map(|(text, color)| json!({"page": n, "text": text, "color": color})),
+        );
+    }
+    Ok(Json(out).into_response())
+}

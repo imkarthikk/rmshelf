@@ -1374,3 +1374,51 @@ async fn highlights_crud_is_scoped_by_user_and_validated() {
     assert_eq!(u.req("GET", list, &a, "").await.json(), json!([]));
     is_err(&u.req("GET", list, "", "").await, 401, None);
 }
+
+#[tokio::test]
+async fn tablet_highlights_read_glyphs_per_page_and_are_scoped() {
+    use crate::notebook::tests::{file, glyph_block};
+    use std::io::Write;
+    let u = ui();
+    u.register("a@x", "p").await;
+    u.register("b@x", "p").await;
+    let (a, b) = (u.session("a@x", "p").await, u.session("b@x", "p").await);
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let o = zip::write::SimpleFileOptions::default();
+    let mut put = |n: &str, d: &[u8]| {
+        z.start_file(n, o).unwrap();
+        z.write_all(d).unwrap();
+    };
+    put(
+        "eb1.metadata",
+        br#"{"visibleName":"Book","type":"DocumentType","parent":""}"#,
+    );
+    put("eb1.content", br#"{"fileType":"epub","cPages":{"pages":[{"id":"p1","idx":{"value":"a"}},{"id":"p2","idx":{"value":"b"}},{"id":"p3","idx":{"value":"c"}}]}}"#);
+    put("eb1.epub", b"not really an epub");
+    put(
+        "eb1/p3.rm",
+        &file(&[
+            glyph_block(5, 4, 3, Some("one")),
+            glyph_block(10, 3, 3, Some("two")),
+        ]),
+    );
+    put("eb1/p1.rm", &file(&[glyph_block(0, 5, 6, Some("first"))]));
+    let z = z.finish().unwrap().into_inner();
+    assert_eq!(u.upload(&a, "root", &[("b.rmdoc", &z)]).await.status, 200);
+    let root = u.st.db.root("a@x").unwrap();
+    let url = "/ui/api/documents/eb1/tablet-highlights";
+    assert_eq!(
+        u.req("GET", url, &a, "").await.json(),
+        json!([
+            {"page": 1, "text": "first", "color": "blue"},
+            {"page": 3, "text": "one two", "color": "yellow"}
+        ])
+    );
+    is_err(
+        &u.req("GET", url, &b, "").await,
+        404,
+        Some("document not found"),
+    );
+    is_err(&u.req("GET", url, "", "").await, 401, None);
+    assert_eq!(u.st.db.root("a@x").unwrap(), root, "read-only: no new root");
+}

@@ -7,7 +7,9 @@ import constants from "../../common/constants";
 import { Popover, SegmentedControl } from "../../components/ui";
 import { ownsKeys } from "./FileList";
 import { readPrefs, savePrefs } from "./viewPrefs";
-import { HighlightMenu, HighlightsPanel, download, toMarkdown, useHighlights } from "./Highlights";
+import {
+  HighlightMenu, HighlightsPanel, download, locate, toMarkdown, useHighlights, useTabletMarks,
+} from "./Highlights";
 import s from "./Documents.module.scss";
 
 const SIZES = [14, 28]; // px, min and max
@@ -169,10 +171,35 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
     try { v.sort((x, y) => cfiCmp.current(x.cfi, y.cfi)); } catch { /* unparsable cfi: keep saved order */ }
     return v;
   }, [book, hl.list]);
+  // Tablet highlights: read once, then found in the text so they can be painted and jumped to.
+  const [tablet, setTablet] = useState(null); // null while loading
+  useEffect(() => {
+    if (!book) return undefined;
+    let gone = false;
+    fetch(`${constants.ROOT_URL}/documents/${encodeURIComponent(file.id)}/tablet-highlights`)
+      .then((r) => (r.ok ? r.json() : []))
+      .catch(() => [])
+      .then((raw) => (raw.length ? locate(book, raw) : raw))
+      .then((v) => {
+        if (gone) return;
+        // book order for the ones the text placed; the rest keep tablet page order, last
+        const order = (x, y) => (!x.cfi || !y.cfi ? !x.cfi - !y.cfi : cfiCmp.current(x.cfi, y.cfi));
+        try { v.sort(order); } catch { /* keep page order */ }
+        setTablet(v.map((h) => ({ ...h, tablet: true, chapter: h.cfi ? chapterOf(book, book.spine.get(h.cfi)?.index) : "" })));
+      })
+      .catch(() => !gone && setTablet([]));
+    return () => { gone = true; };
+  }, [book, file.id]);
+  useTabletMarks(rendition, tablet || []);
+
   const exportMd = () => {
     const meta = book?.packaging?.metadata || {};
     const title = (meta.title || file.name).trim();
-    download(`${title.replace(/[\\/:*?"<>|]+/g, " ").trim()} highlights.md`, toMarkdown({ title, author: meta.creator, items }));
+    // tablet passages join the web ones in book order; any the book could not place go last
+    const placed = [...items, ...(tablet || []).filter((h) => h.cfi)];
+    try { placed.sort((x, y) => cfiCmp.current(x.cfi, y.cfi)); } catch { /* keep as is */ }
+    const lost = (tablet || []).filter((h) => !h.cfi).map((h) => ({ ...h, chapter: "Highlighted on the tablet" }));
+    download(`${title.replace(/[\\/:*?"<>|]+/g, " ").trim()} highlights.md`, toMarkdown({ title, author: meta.creator, items: [...placed, ...lost] }));
   };
 
   // ---- keys: the same map whether focus is in the page or in the book
@@ -258,7 +285,7 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
         <button type="button" className={s.iconBtn} aria-pressed={hlOpen} aria-label="Highlights" title="Highlights"
           disabled={loading} onClick={() => setHlOpen((v) => !v)}>
           <LuHighlighter size={17} />
-          {items.length > 0 && <span className={s.hlCount}>{items.length}</span>}
+          {items.length + (tablet?.length || 0) > 0 && <span className={s.hlCount}>{items.length + (tablet?.length || 0)}</span>}
         </button>
         <span className={s.toolSep} aria-hidden="true" />
         <span className={s.where} aria-live="polite">
@@ -317,7 +344,7 @@ export default function EpubReader({ file, parent, onOpen, onFolders, fallback }
         </div>
 
         {hlOpen && (
-          <HighlightsPanel hl={hl} items={items} onJump={jump} onClose={() => setHlOpen(false)} onExport={exportMd} />
+          <HighlightsPanel hl={hl} items={items} tablet={tablet} onJump={jump} onClose={() => setHlOpen(false)} onExport={exportMd} />
         )}
       </div>
     </>
