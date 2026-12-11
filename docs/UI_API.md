@@ -307,6 +307,24 @@ Per-user, cookie auth (401 without). The Files page polls it every 2 s while vis
   (same transaction as the index row, once per write also during a storage move). Created and
   backfilled from `blobs` on the first start of a version that has it. Never scans storage.
 
+### EPUB reader — rmshelf extension (position, highlights)
+
+Cookie auth (401 without). Every row is scoped by the caller; another user's ids answer 404.
+Stored in their own tables (`reading_positions`, `highlights`, `CREATE TABLE IF NOT EXISTS`), so
+an older binary ignores them. The reader writes the position at most once per 1.5 s pause.
+
+- `GET /documents/:id/position` → `200 {"cfi","pct"}`, or `null` before the first save.
+- `PUT /documents/:id/position` `{"cfi","pct"}` → `204`. `cfi` must start `epubcfi(` and be at
+  most 2048 bytes (`400 {"error":"bad location"}`); `pct` is clamped to 0..1.
+- `GET /documents/:id/highlights` → `200 [{"id","cfi","text","color","note","created"}]`.
+- `POST /documents/:id/highlights` `{"cfi","text","color","note"?}` → `201` with the row.
+  `color` ∈ `yellow|green|blue|pink`; `text` (trimmed, not empty) and `note` at most 20 000 chars.
+- `PUT /highlights/:hid` `{"color"?, "note"?}` → `200` with the row (the passage never changes).
+- `DELETE /highlights/:hid` → `204`.
+- `GET /documents/:id/tablet-highlights` → `200 [{"page","text","color"}]`: highlights made on
+  the tablet, read from the doc's per-page `.rm` glyph blocks (lines of one highlight merged).
+  Read-only; `404 {"error":"document not found"}` for a doc not in the caller's root.
+
 ### POST /profile — MUST (change password)
 
 Request `{"userid": "<JWT UserID>", "currentPassword": "...", "newPassword": "..."}`.
